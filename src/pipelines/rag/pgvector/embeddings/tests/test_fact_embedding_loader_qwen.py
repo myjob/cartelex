@@ -105,6 +105,8 @@ class TestFactEmbeddingLoaderQwenUnit(unittest.TestCase):
         sql_text = str(upsert_sql_arg)
         self.assertIn("ON CONFLICT", sql_text)
         self.assertIn("DO UPDATE SET", sql_text)
+        # A refreshed fact must not keep the old text beside its new vector.
+        self.assertRegex(sql_text, r"value_txt\s*=\s*EXCLUDED\.value_txt")
 
     @patch(
         "pipelines.rag.pgvector.embeddings.fact_embedding_loader_qwen.retrieve_qwen3_embedding",

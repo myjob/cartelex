@@ -592,9 +592,54 @@
   # an NA predecessor counts as unfulfilled and would skip the period outright.
   context_facts:
     - case_commission_infringement
+    - heideltime_event
   condition: 'not exists("case_commission_infringement") or case_commission_infringement != false'
   force_override: false
   run_state_active: false
+
+
+
+# The Commission's investigation window, not the cartel period. Not on the
+# heideltime_cartel_period pipeline: that module ignores this question and drops
+# the Commission steps this fact needs. fact_context prompts with the question
+# over its predecessors only (context_facts never reach the prompt), so the
+# decision date is a predecessor that supplies the end, and is gated non-NA by
+# the condition. Caveat: heideltime_event_agg keeps at most 12 events, so an
+# early complaint or request for information may be missing and the start late.
+- target_fact_name: legal_assessment_period
+  question: |
+    When did the Commission's investigation of this case start and end?
+    Start: the earliest Commission procedural step -- complaint lodged, notification, leniency or immunity application, inspection (dawn raid), first request for information, or opening of proceedings, whichever is earliest.
+    End: the adoption date of this decision, as given by eu_commission_decision_date.
+    Ignore the dates of the infringement itself (cartel meetings, agreements, participation periods) and any later court steps (appeals, judgments, re-adopted decisions).
+    # Constraint: reply as 'YYYY-MM-DD : YYYY-MM-DD'; use the precision the text gives (YYYY or YYYY-MM) and 'NA' when no procedural step is dated.
+  output_schema: "date_range"
+  pipeline: fact_context
+  predecessors:
+    - heideltime_event
+    - eu_commission_decision_date
+  condition: 'exists("eu_commission_decision_date") and eu_commission_decision_date != "NA"'
+  force_override: false
+  run_state_active: false
+
+# Whether the cartel period starts with the legal assessment period: 'True'
+# when the two start dates lie within settings.CARTEL_LEGAL_PERIOD_MATCH_MONTHS
+# (12) of each other, 'False' when further apart, 'NA' when either start is
+# missing. Deterministic (pipelines/legal/period_match.py). A cartel normally
+# runs for years before the first Commission step, so 'True' flags a likely
+# extraction mix-up. Both inputs are context_facts, not predecessors: an NA
+# predecessor would skip the fact, but NA is a wanted answer here. The module
+# records both inputs as derived_from lineage itself.
+- target_fact_name: cartel_period_matches_legal_assessment
+  question: "Do the cartel period and the legal assessment period start within 12 months of each other?"
+  output_schema: ""
+  pipeline: period_match
+  context_facts:
+    - cartel_period
+    - legal_assessment_period
+  force_override: false
+  run_state_active: false
+
 
 # -- events --
 # Read from the decision's own "Done at Brussels, <date>" line, else its title

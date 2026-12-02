@@ -34,6 +34,7 @@ from pipelines.agent_dspy.universal_modules import (
     RecitalCountModule,
     DecisionDateModule,
     UndertakingCountModule,
+    CartelLegalPeriodMatchModule,
     BookKeywordModule,
     BookFactModule,
     BookFactChapterTitleModule,
@@ -80,6 +81,7 @@ PIPELINE_DSPY_MODULE_CLASSES: dict[str, type[dspy.Module]] = {
     "recital_count": RecitalCountModule,
     "decision_date": DecisionDateModule,
     "undertaking_count": UndertakingCountModule,
+    "period_match": CartelLegalPeriodMatchModule,
     "doc_search": DocHybridSearchModule,
     "hybrid_search": FactContextModule,
     "fact_context": FactContextModule,
@@ -639,6 +641,7 @@ class FactIngestionOrchestrator:
             "undertaking_count": cls["undertaking_count"](
                 sql_store=shared_repo
             ),
+            "period_match": cls["period_match"](sql_store=shared_repo),
             "doc_search": cls["doc_search"](
                 sql_store=shared_repo, searcher=hybrid_search
             ),
@@ -1377,6 +1380,10 @@ PYTHONPATH=~/a/celex-facts:~/a/celex-facts/src .venv/bin/python src/batch/Main_i
     --filter-fact  case_is_landmark_in_book  
     
 
+.venv/bin/python src/batch/Main_ingest_generic_facts.py \
+    --filter-fact   cartel_period_matches_legal_assessment  
+    
+    
 .venv/bin/python src/batch/Main_ingest_generic_facts.py \
     --filter-fact  case_is_landmark_in_book  
     

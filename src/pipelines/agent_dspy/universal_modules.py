@@ -32,6 +32,7 @@ from pipelines.agent_dspy.dspy_signature import (
     FactCaseTitleSignature,
     FactFromTitleSignature,
     NaceClassPickSignature,
+    join_start_end_pair,
 )
 from extract.rag.ranker.ranker_factory import RankerProtocol
 from pipelines.agent_dspy.book_cross_check_module import (
@@ -53,6 +54,7 @@ from pipelines.legal.recital_count import (
     line_start_marker,
     recital_part,
 )
+from pipelines.legal.period_match import match_periods
 from pipelines.legal.undertaking_count import count_undertakings, parse_roster
 from pipelines.nace.nace_tree import NaceTree
 from pipelines.rag.pgvector.book_chunk_repository import BookChunkRepository
@@ -1420,7 +1422,119 @@ class UndertakingCountModule(dspy.Module):
         )
 
 
+class CartelLegalPeriodMatchModule(dspy.Module):
+    """Whether the cartel period starts with the legal assessment (``cartel_period_matches_legal_assessment``).
+
+    Deterministic and LLM-free: compares the start dates of the stored
+    ``cartel_period`` and ``legal_assessment_period`` via
+    :func:`pipelines.legal.period_match.match_periods` and answers ``"True"``,
+    ``"False"`` or ``"NA"`` (a start missing). The inputs are YAML
+    ``context_facts``, not predecessors: an ``NA`` predecessor would skip the
+    fact, while the ``NA`` answer is wanted. Each input row found is recorded
+    as ``derived_from`` lineage, so the fact is verified as derived.
+
+    pipeline: period_match
+    """
+
+    _CARTEL_FACT_NAME = "cartel_period"
+    _LEGAL_FACT_NAME = "legal_assessment_period"
+    _SOURCE = "period_match"
+
+    def __init__(self, sql_store: SQLFactStore):
+        """Inject the fact store.
+
+        Args:
+            sql_store: Fact store holding both period facts.
+        """
+        super().__init__()
+        self.sql_store = sql_store
+
+    def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Compare the period starts of ``params.celex_id``.
+
+        Args:
+            params: Extraction parameters; ``celex_id`` selects the periods,
+                ``force_override`` bypasses the existing-fact check.
+
+        Returns:
+            dspy.Prediction: ``output`` is a ``FactOutput`` with one item
+            ``{target_fact_name: "True" | "False" | "NA"}`` and one lineage
+            source per input fact present.
+        """
+        prediction, _ = _check_fact_exists(self.sql_store, params)
+        if prediction:
+            return prediction
+
+        inputs = {
+            name: rows[-1]
+            for name in (self._CARTEL_FACT_NAME, self._LEGAL_FACT_NAME)
+            if (rows := self.sql_store.select_fact4celex(params.celex_id, name))
+        }
+        result = match_periods(
+            getattr(inputs.get(self._CARTEL_FACT_NAME), "value_md", None),
+            getattr(inputs.get(self._LEGAL_FACT_NAME), "value_md", None),
+        )
+        logger.info(
+            "%s %s: %s (start gap %s months)",
+            params.target_fact_name, params.celex_id, result.matches, result.start_gap_months,
+        )
+        lineage = [
+            LineageSourceVO(
+                source_type="fact",
+                celex_id=params.celex_id,
+                source_fact_id=row.id,
+                description=f"fact:{name}",
+                extraction_method=params.target_fact_name,
+                relation_type="derived_from",
+                pipeline=params.pipeline,
+                dspy_module=type(self).__name__,
+            )
+            for name, row in inputs.items()
+        ]
+        return dspy.Prediction(
+            output=FactOutput(
+                items=[{params.target_fact_name: result.matches}],
+                source=self._SOURCE,
+                references_doc=None,
+                lineage_sources=lineage or None,
+            )
+        )
+
+
 # -----------------------------------------
+
+
+def _normalize_date_range_rows(
+    params: FactExtractorParamVO, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Map start/end-pair and fact-name-keyed rows onto the ``date_range`` key.
+
+    Applies only when ``output_schema`` is exactly ``date_range``; a fact whose
+    schema declares ``start_date, end_date`` keeps the pair as asked. The LLM
+    also answers with the fact name as the only key
+    (``{"legal_assessment_period": "2002-09-19 : 2010-06-30"}``, 38344_5856_3);
+    that value is moved under ``date_range``.
+
+    Args:
+        params: Extraction parameters carrying ``output_schema`` and
+            ``target_fact_name``.
+        rows: Rows returned by the LLM extraction.
+
+    Returns:
+        ``rows`` with each start/end-pair or fact-name-keyed row replaced by
+        ``{"date_range": ...}``; unchanged when the schema is not ``date_range``.
+    """
+    if params.output_schema.strip() != "date_range":
+        return rows
+    fact_key = params.target_fact_name
+    normalized: list[dict[str, Any]] = []
+    for row in rows:
+        if set(row) == {fact_key} and isinstance(row[fact_key], str):
+            normalized.append({"date_range": row[fact_key].strip()})
+            continue
+        joined = join_start_end_pair(row)
+        normalized.append({"date_range": joined["date_range"]} if joined is not row else row)
+    return normalized
 
 
 class FactContextModule(dspy.Module):
@@ -1479,7 +1593,7 @@ class FactContextModule(dspy.Module):
         logger.debug(f"Prediction: {prediction}")
         return dspy.Prediction(
             output=FactOutput(
-                items=prediction.output.extracted_facts,
+                items=_normalize_date_range_rows(params, prediction.output.extracted_facts),
                 source=source,
                 references_doc=None,
             )

@@ -92,6 +92,13 @@ class TestStateStore(unittest.TestCase):
         self.store.save(only)
         self.assertEqual(self.store.baseline(), finished)
 
+    def test_limited_plan_does_not_move_baseline(self) -> None:
+        finished = datetime(2026, 11, 8, 23, 0)
+        self.store.save(_plan("20261108200000", "done").model_copy(update={"finished_at": finished}))
+        sample = _plan("20261109000000", "done").model_copy(update={"finished_at": datetime(2026, 11, 9, 1), "limit": 5})
+        self.store.save(sample)
+        self.assertEqual(self.store.baseline(), finished)
+
     def test_baseline_falls_back_to_oldest_plan(self) -> None:
         self.store.save(_plan("20261105000000", "superseded"))
         self.store.save(_plan("20261107000000", "failed").model_copy(update={"created_at": datetime(2026, 11, 7)}))

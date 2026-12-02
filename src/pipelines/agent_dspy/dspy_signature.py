@@ -61,10 +61,63 @@ class CelexValidationResult(BaseModel):
     )
 
 
+def join_start_end_pair(values: dict[str, Any]) -> dict[str, Any]:
+    """Add a ``date_range`` key joined from the start/end bounds an LLM invented.
+
+    The model often answers a single ``date_range`` with the two bounds as
+    separate keys (``start``/``end`` or ``start_date``/``end_date``), optionally
+    nested under a ``period`` object. ``date_range`` is only added when absent
+    and both bounds are strings, so a schema-compliant answer is never rewritten.
+
+    Args:
+        values: One answer mapping as returned by the LLM.
+
+    Returns:
+        ``values`` with ``date_range`` set to ``"START : END"`` when a start/end
+        pair was found, otherwise ``values`` unchanged.
+    """
+    if values.get("date_range") is not None:
+        return values
+    source = values.get("period")
+    if not isinstance(source, dict):
+        source = values
+    start = source.get("start") or source.get("start_date")
+    end = source.get("end") or source.get("end_date")
+    if isinstance(start, str) and isinstance(end, str):
+        return {**values, "date_range": f"{start.strip()}{_DATE_RANGE_SEPARATOR}{end.strip()}"}
+    return values
+
+
 class ExtractionResult(BaseModel):
+    """Generic extraction envelope: a list of schema-keyed fact rows."""
+
     extracted_facts: List[Dict[str, Any]] = Field(
         description="List of dictionaries representing the extracted structured data."
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_bare_rows(cls, values: Any) -> Any:
+        """Wrap a bare row or bare row list into the ``extracted_facts`` envelope.
+
+        The LLM sometimes drops the envelope and answers with the row itself:
+        ``{"start_date": "2002-09-1x", "end_date": "2010-06-30"}`` failed
+        38344_5856_3 for ``legal_assessment_period`` on 2026-11-26 and stopped
+        the Main_Main run. The row is usable, so it is wrapped rather than
+        rejected.
+
+        Args:
+            values: Raw LLM output before field validation.
+
+        Returns:
+            ``{"extracted_facts": [...]}`` for a bare list or a dict without the
+            envelope key, otherwise ``values`` unchanged.
+        """
+        if isinstance(values, list):
+            return {"extracted_facts": values}
+        if isinstance(values, dict) and values and "extracted_facts" not in values:
+            return {"extracted_facts": [values]}
+        return values
 
 
 class VerificationResult(BaseModel):
@@ -687,21 +740,9 @@ class HeideltimeCartelPeriodResult(BaseModel):
         """
         if values is None:
             return {}
-        if not isinstance(values, dict) or values.get("date_range") is not None:
+        if not isinstance(values, dict):
             return values
-
-        source = values.get("period")
-        if not isinstance(source, dict):
-            source = values
-
-        start = source.get("start") or source.get("start_date")
-        end = source.get("end") or source.get("end_date")
-        if isinstance(start, str) and isinstance(end, str):
-            values = {
-                **values,
-                "date_range": f"{start.strip()}{_DATE_RANGE_SEPARATOR}{end.strip()}",
-            }
-        return values
+        return join_start_end_pair(values)
 
     @field_validator("date_range", mode="before")
     @classmethod

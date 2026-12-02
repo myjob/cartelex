@@ -71,6 +71,7 @@ class RunPlan(BaseModel):
     )
     finished_at: datetime | None = Field(default=None, description="When the run finished; the next plan's baseline")
     only: Chapter | None = Field(default=None, description="Chapter the plan was restricted to (--only); such plans set no baseline")
+    limit: int | None = Field(default=None, description="Decision sample size the plan was restricted to (--limit); such plans set no baseline")
 
     @property
     def estimate_s(self) -> float:

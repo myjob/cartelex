@@ -119,6 +119,33 @@ class TestBuildPlan(unittest.TestCase):
         self.assertEqual((facts.case_ids, facts.force_facts), (["D9"], []))
         self.assertEqual(set(facts.select_facts), {s["target_fact_name"] for s in _STRUCTS} - {"case_summary"})
 
+    def test_limit_keeps_the_same_sample_in_every_chapter(self) -> None:
+        plan = _plan(FakeRepo(stale={"products": {"C1", "C2", "C3"}}), limit=2)
+        case_steps = [s for s in plan.steps if s.case_ids]
+        self.assertTrue(case_steps)
+        self.assertTrue(all(set(s.case_ids) <= {"C1", "C2"} for s in case_steps))
+        self.assertEqual({c for s in case_steps for c in s.case_ids}, {"C1", "C2"})
+        self.assertTrue(_steps(plan, Chapter.REPORT))
+        self.assertEqual(plan.limit, 2)
+        self.assertIn("limited to a sample of 2 of 3 decisions (--limit)", plan.triggers)
+
+    def test_limit_scales_estimates(self) -> None:
+        full = _plan(FakeRepo(stale={"products": {"C1", "C2", "C3"}}))
+        sampled = _plan(FakeRepo(stale={"products": {"C1", "C2", "C3"}}), limit=1)
+        (full_facts,) = _steps(full, Chapter.FACTS)
+        (sampled_facts,) = _steps(sampled, Chapter.FACTS)
+        self.assertAlmostEqual(sampled_facts.estimate_s, full_facts.estimate_s / 3)
+
+    def test_limit_matches_download_loader_ids_by_decision_key(self) -> None:
+        changes = (set(), {"LOADER-B": "C2", "LOADER-Z": "C9"})
+        plan = _plan(FakeRepo(changes=changes), limit=1)
+        self.assertEqual(_steps(plan, Chapter.DOWNLOAD)[0].case_ids, ["LOADER-B"])
+        self.assertTrue(all(s.case_ids == ["C2"] for s in plan.steps if s.case_ids and s.chapter != Chapter.DOWNLOAD))
+
+    def test_limit_above_total_adds_no_trigger(self) -> None:
+        plan = _plan(FakeRepo(stale={"products": {"C1"}}), limit=5)
+        self.assertFalse(any("--limit" in t for t in plan.triggers))
+
     def test_download_step_uses_loader_ids_later_chapters_use_keys(self) -> None:
         plan = _plan(FakeRepo(changes=(set(), {"DEC-AT32450-20040430": "32450_35_6"})))
         (download,) = _steps(plan, Chapter.DOWNLOAD)

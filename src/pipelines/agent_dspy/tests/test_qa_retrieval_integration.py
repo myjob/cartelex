@@ -574,9 +574,11 @@ class TestQAFullPipelineIntegration(_QAIntegrationBase):
 
         self.assertIsInstance(pred.answer, str)
         self.assertGreater(len(pred.answer), 10)
-        # The synthesized answer should mention substantive content from the
-        # case_summary fact rather than 'insufficient evidence'.
-        self.assertNotIn("insufficient", pred.answer.lower())
+        # The answer should carry the case_summary content, not a refusal.
+        # Match the refusal phrase, not a bare "insufficient": the rendered
+        # summary legitimately lists verification labels such as
+        # ``decision_remedies (insufficient_evidence)`` in its sources lines.
+        self.assertNotIn("insufficient evidence", pred.answer.lower())
 
     def test_e2e_aggregation_cases_market_geographical(self):
         """Full pipeline: look up the market_geographical  for a single known case."""

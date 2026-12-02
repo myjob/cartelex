@@ -6040,3 +6040,23 @@ and celex_id = 'CELEX-31978D0163'
 order by inserted_update_at desc 
 
 
+select * from celex_facts.fact_ingestion_audit_trail_vw
+where 1=1
+order by inserted_update_at desc 
+
+
+
+SELECT 
+    celex_id,
+    target_fact_name,
+    question,
+    value_md,
+    value_json,
+    force_override,
+    success,
+    errors,
+    duration,
+    inserted_update_at
+FROM celex_facts.fact_ingestion_audit_trail_vw;
+
+
