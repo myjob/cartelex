@@ -885,8 +885,9 @@ class Config:
     # Main_Main_Pipeline (end-to-end orchestrator, docs/Design Main_Main_Pipeline.md).
     # Runs estimated above PIPELINE_ASK_THRESHOLD_MIN minutes ask the operator
     # first; steps are called with PIPELINE_BATCH_SIZE cases per subprocess so
-    # progress and the restart state advance per batch. Run plans (JSON) and
-    # per-step subprocess logs live under PIPELINE_STATE_DIR.
+    # progress and the restart state advance per batch. Run plans (JSON)
+    # live under PIPELINE_STATE_DIR; the per-step subprocess logs go to the
+    # project's logs/ folder (gitignored) beside application.log.
     # Loader file whose added rows / changed download URLs start chapter 1.
     PIPELINE_LOADER_FILE = os.path.expanduser(
         os.getenv("PIPELINE_LOADER_FILE", REPORT_EDDY_MANIFEST_PATH)
@@ -897,7 +898,7 @@ class Config:
         os.getenv("PIPELINE_STATE_DIR", str(Path(CELEX_DOCS_DIR) / "pipeline_state"))
     )
     PIPELINE_LOG_DIR = os.path.expanduser(
-        os.getenv("PIPELINE_LOG_DIR", str(Path(PIPELINE_STATE_DIR) / "logs"))
+        os.getenv("PIPELINE_LOG_DIR", str(PRJ_ROOT_DIR / "logs"))
     )
     # Free local-GPU memory (MiB) a chapter needs before it starts: MinerU in
     # document preparation, the BGE reranker (~2.9 GB resident) in fact ingest.
@@ -990,6 +991,14 @@ class Config:
     # RECITAL_MIN_CHAIN long) means the numbering restarts per section, as in
     # older decisions (CELEX-31983D0400); the max is then doubtful.
     RECITAL_RESTART_RATIO = float(os.getenv("RECITAL_RESTART_RATIO", "0.5"))
+
+    # --- Cartel vs legal assessment period (fact cartel_period_matches_legal_assessment,
+    # pipelines/legal/period_match.py) ---
+    # Starts closer than this many months (either side) count as the same
+    # period: a cartel usually runs for years before the first Commission step,
+    # so a near-identical start flags a likely extraction mix-up (32 of 491
+    # decisions on the 2026-11-27 corpus).
+    CARTEL_LEGAL_PERIOD_MATCH_MONTHS = int(os.getenv("CARTEL_LEGAL_PERIOD_MATCH_MONTHS", "12"))
 
     # --- Chunk Language Audit Configuration ---
     # The language every ingested document is expected to be in; anything else

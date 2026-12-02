@@ -164,8 +164,35 @@ Run from the repo root:
 .venv/bin/python -m batch.Main_Main_Pipeline --status        # progress of the current run
 .venv/bin/python -m batch.Main_Main_Pipeline --refresh-fact products
 .venv/bin/python -m batch.Main_Main_Pipeline --only report
+.venv/bin/python -m batch.Main_Main_Pipeline --limit 5      # sample: plan only 5 decisions
 .venv/bin/python -m batch.Main_Main_Pipeline --yes           # skip the gate
 ```
+
+### Sampling with `--limit N`
+
+Use it to look at a few results before running a change on the whole corpus,
+e.g. after rewriting a fact's question in `FACT_EXTRACTOR.yaml`:
+
+```
+.venv/bin/python -m batch.Main_Main_Pipeline --refresh-fact legal_assessment_period --limit 5 --dry-run
+.venv/bin/python -m batch.Main_Main_Pipeline --refresh-fact legal_assessment_period --limit 5 --only facts
+```
+
+* **Which decisions**: the plan is built as usual, then cut to the first N
+  decision ids (sorted) over all steps. The same N decisions run through every
+  chapter (download, preparation, facts, graph, summaries), so a sample never
+  mixes refreshed facts with stale summaries. Download steps carry loader ids
+  and are matched by their decision key.
+* **What else runs**: other facts that are stale for the sampled decisions are
+  forced too, and chapters 4-6 follow. Add `--only facts` to see the extraction
+  alone; the corpus-wide report steps always stay in a full-chapter sample.
+* **Plan**: estimates shrink in proportion to the cases kept; the triggers
+  show `limited to a sample of N of M decisions (--limit)`.
+* **Baseline**: a limited plan, like an `--only` plan, never moves the
+  baseline for documents downloaded outside the orchestrator, so the next full
+  run still finds them.
+* **Not with `--resume`**: a saved plan keeps its decisions; `--limit` with
+  `--resume` is a usage error (exit 2), as is a value below 1.
 
 ## 10. Module layout
 

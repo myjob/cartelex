@@ -235,5 +235,20 @@ class TestMainCli(unittest.TestCase):
         self.assertEqual(args.refresh_fact, ["products", "NACE_class_code"])
 
 
+    def test_limit_reaches_the_planner(self) -> None:
+        self.assertEqual(cli.parse_args(["--limit", "5"]).limit, 5)
+        self.assertIsNone(cli.parse_args([]).limit)
+
+    def test_limit_must_be_positive(self) -> None:
+        h = _Harness(self.store)
+        for value in ("0", "-1", "x"):
+            self.assertEqual(self._main(["--limit", value], h), 2)
+        self.assertEqual(h.built, 0)
+
+    def test_limit_with_resume_is_usage_error(self) -> None:
+        h = _Harness(self.store)
+        self.assertEqual(self._main(["--resume", "--limit", "5"], h), 2)
+        self.assertEqual(h.built, 0)
+
 if __name__ == "__main__":
     unittest.main()

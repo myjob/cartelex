@@ -350,6 +350,7 @@ def build_plan(
     only: Chapter | None,
     now: datetime,
     chunk_age_trigger: bool,
+    limit: int | None = None,
 ) -> RunPlan:
     """Build the run plan from every trigger source.
 
@@ -364,6 +365,8 @@ def build_plan(
         only: Restrict the plan to one chapter (``--only``), or None.
         now: Plan creation time; also the run id.
         chunk_age_trigger: ``settings.PIPELINE_CHUNK_AGE_TRIGGER``.
+        limit: Keep only this many decisions (``--limit``, see
+            :func:`_sample_steps`), or None for all.
 
     Returns:
         The plan; empty when nothing is stale (a report-only plan with ``only``).
@@ -376,6 +379,7 @@ def build_plan(
     added = {loader[i].new_key if i in loader else i for i in added_ids}
     url_changed = set(changed_ids.values())
     download_ids = sorted(added_ids | set(changed_ids))  # --ids filters on mapped loader ids
+    download_keys = {i: changed_ids.get(i) or (loader[i].new_key if i in loader else i) for i in download_ids}
     download_cases = sorted(added | url_changed)
     if added:
         triggers.append(f"{len(added)} added loader rows")
@@ -496,9 +500,52 @@ def build_plan(
 
     if only is not None:
         steps = [s for s in steps if s.chapter == only]
+    if limit is not None:
+        steps, total = _sample_steps(steps, limit, download_keys)
+        if total > limit:
+            triggers.append(f"limited to a sample of {limit} of {total} decisions (--limit)")
     return RunPlan(
-        run_id=f"{now:%Y%m%d%H%M%S}", created_at=now, status="pending", triggers=triggers, steps=steps, only=only,
+        run_id=f"{now:%Y%m%d%H%M%S}", created_at=now, status="pending", triggers=triggers, steps=steps,
+        only=only, limit=limit,
     )
+
+
+def _sample_steps(
+    steps: list[StepPlan], limit: int, download_keys: dict[str, str],
+) -> tuple[list[StepPlan], int]:
+    """Restrict every per-decision step to the same sample of decisions.
+
+    The sample is the first ``limit`` decision keys (sorted) over all steps,
+    so a sampled decision runs its whole chain: download, preparation, facts,
+    graph and summary. Download steps hold loader ids and are matched through
+    their decision key. Corpus-wide steps (no case ids) stay; estimates shrink
+    in proportion to the cases kept.
+
+    Args:
+        steps: The planned steps.
+        limit: Number of decisions to keep (positive).
+        download_keys: Loader id -> decision key of the download step.
+
+    Returns:
+        ``(steps, total)``: the sampled steps (steps left without cases are
+        dropped) and the number of distinct decisions before sampling.
+    """
+    def key(step: StepPlan, case: str) -> str:
+        return download_keys.get(case, case) if step.chapter == Chapter.DOWNLOAD else case
+
+    decisions = sorted({key(step, c) for step in steps for c in step.case_ids})
+    sample = set(decisions[:limit])
+    kept: list[StepPlan] = []
+    for step in steps:
+        if not step.case_ids:
+            kept.append(step)
+            continue
+        cases = [c for c in step.case_ids if key(step, c) in sample]
+        if cases:
+            kept.append(step.model_copy(update={
+                "case_ids": cases, "estimate_s": step.estimate_s * len(cases) / len(step.case_ids),
+            }))
+    return kept, len(decisions)
 
 
 

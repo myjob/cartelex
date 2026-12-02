@@ -89,7 +89,11 @@ echo "Restoring '${backup_file}' ($(du -h "${backup_file}" | cut -f1)) into '${d
 if [[ "${JOBS}" -gt 1 ]]; then
     container_file="/tmp/$(basename "${backup_file}")"
     # shellcheck disable=SC2064  # container_file must expand now, not at trap time.
-    trap "docker exec '${CONTAINER}' rm -f '${container_file}' || true" EXIT
+    # hash -r: bash runs the trap from the docker path it cached at the first
+    # call; if that binary vanished during a long restore (Docker Desktop's
+    # /usr/local/bin/docker link, 20261124) the cleanup failed and left the
+    # multi-GB archive copy in the container. Forget the cache, re-search PATH.
+    trap "hash -r; docker exec '${CONTAINER}' rm -f '${container_file}' || true" EXIT
     docker exec -i "${CONTAINER}" sh -c "cat > '${container_file}'" < "${backup_file}"
 
     if ! docker exec "${CONTAINER}" pg_restore -U "${DB_USER}" -d "${db_name}" \

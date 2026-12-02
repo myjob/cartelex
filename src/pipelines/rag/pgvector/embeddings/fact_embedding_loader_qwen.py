@@ -52,6 +52,7 @@ VALUES
     (:fk_fact_id, :celex_id, :question, :fact_name, :value_txt,
      cast(:vec AS vector), :hash_q_a, now())
 ON CONFLICT (fk_fact_id) DO UPDATE SET
+    value_txt           = EXCLUDED.value_txt,
     embeddings          = EXCLUDED.embeddings,
     hash_q_a            = EXCLUDED.hash_q_a,
     ingestion_timestamp = now()

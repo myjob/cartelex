@@ -106,7 +106,7 @@ class StateStore:
         """Return the time after which outside downloads count as new.
 
         The finish time of the newest done plan that covered every chapter; a
-        plan restricted with ``--only`` never moves the baseline, and a run's own
+        plan restricted with ``--only`` or ``--limit`` never moves the baseline, and a run's own
         downloads happen before its finish. Without such a plan, the creation
         time of the oldest stored plan, so downloads of a failed or superseded
         first run are still detected.
@@ -115,7 +115,7 @@ class StateStore:
             The baseline, or None when no plan was ever stored.
         """
         plans = self._plans()
-        done = next((p for p in plans if p.status == "done" and p.only is None), None)
+        done = next((p for p in plans if p.status == "done" and p.only is None and p.limit is None), None)
         if done is not None:
             return done.finished_at or done.created_at
         return min((p.created_at for p in plans), default=None)

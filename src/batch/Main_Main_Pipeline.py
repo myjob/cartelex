@@ -31,6 +31,7 @@ Usage (from the repo root)::
     .venv/bin/python -m batch.Main_Main_Pipeline --status        # progress of the open run
     .venv/bin/python -m batch.Main_Main_Pipeline --refresh-fact products
     .venv/bin/python -m batch.Main_Main_Pipeline --only report
+    .venv/bin/python -m batch.Main_Main_Pipeline --refresh-fact products --limit 5   # sample 5 decisions
     .venv/bin/python -m batch.Main_Main_Pipeline --yes           # skip the start question
 
 Exit codes: 0 done / nothing to do / saved as pending, 1 a step failed (resume
@@ -85,6 +86,27 @@ class CliDeps(BaseModel):
     isatty: Callable[[], bool] = Field(description="True when an operator can answer")
 
 
+def _positive_int(value: str) -> int:
+    """Parse a ``--limit`` value.
+
+    Args:
+        value: The raw CLI value.
+
+    Returns:
+        The value as an int.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not an integer of at least 1.
+    """
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
+    return number
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the CLI.
 
@@ -107,10 +129,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--skip-case", action="append", default=[], metavar="ID",
                    help="With --resume: drop a decision that cannot succeed (e.g. a dead URL) "
                         "from the remaining steps of the open plan (repeatable).")
+    p.add_argument("--limit", type=_positive_int, default=None, metavar="N",
+                   help="Plan only the first N decisions (sorted) through every chapter, to look at samples; "
+                        "such a run does not move the download baseline.")
     p.add_argument("--yes", action="store_true", help="Start a long plan without asking.")
     args = p.parse_args(argv)
     if args.skip_case and not args.resume:
         p.error("--skip-case only applies with --resume")
+    if args.limit is not None and args.resume:
+        p.error("--limit applies to a fresh plan; a resumed plan keeps its decisions")
     args.only = _ONLY[args.only] if args.only else None
     return args
 
@@ -338,6 +365,7 @@ def default_cli_deps() -> CliDeps:
             only=args.only,
             now=datetime.now(),
             chunk_age_trigger=settings.PIPELINE_CHUNK_AGE_TRIGGER,
+            limit=args.limit,
         )
 
     def gpu(need: str) -> CheckResult:

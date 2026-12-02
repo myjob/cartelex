@@ -749,12 +749,12 @@ COMMENT ON TABLE celex_facts.opencorp_api_daily_calls IS
 COMMENT ON COLUMN celex_facts.opencorp_api_daily_calls.call_count IS
   $$Calls made on call_date; checked before every request.$$;
 
-COMMENT ON MATERIALIZED VIEW celex_facts.lei2company_canonical_matches_mv IS
-  $$Trigram nearest-neighbour match from canonical company names to
-    corp_lei.legal_name, distance < 0.3. Materialised because the lateral join
-    against 3.3M LEI rows is far too slow to run live. REFRESH after loading
-    new canonical names.$$;
-COMMENT ON COLUMN celex_facts.lei2company_canonical_matches_mv.distance IS
+COMMENT ON TABLE celex_facts.lei2company_canonical_matches_tbl IS
+  $$Frozen snapshot of the trigram nearest-neighbour match from canonical
+    company names to corp_lei.legal_name, distance < 0.3. A table, not a view --
+    it does not refresh with new canonical names; the defining SELECT is in
+    migrate_freeze_lei2company_canonical_matches.sql.$$;
+COMMENT ON COLUMN celex_facts.lei2company_canonical_matches_tbl.distance IS
   $$Trigram distance -- LOWER is a better match. Zero is identical.$$;
 
 COMMENT ON TABLE celex_facts.lei2company_canonical2alias_matches_tbl IS
