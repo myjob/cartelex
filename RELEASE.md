@@ -1,3 +1,139 @@
+# v0.2.3 — Legal assessment period, period-match check and sampled runs
+
+**Period:** 2026-11-22 (v0.2.2) to 2026-12-02
+**Scope:** 10 commits, 41 files changed (+1.8k / -0.2k lines)
+
+v0.2.2 added the `Main_Main_Pipeline` orchestrator and repaired the decision
+date. This release builds on that date. It rewrites `legal_assessment_period`
+as the window of the Commission's investigation, ending on the adoption date,
+and repairs the 91 stored values that had the wrong shape. A new
+deterministic fact, `cartel_period_matches_legal_assessment`, flags decisions
+whose cartel period starts within a year of the investigation. The
+orchestrator gets `--limit N`, so you can try a change on a few decisions
+before running it on the whole corpus. The last materialized view is frozen
+into a table, so `pg_restore` no longer has to rebuild it.
+
+---
+
+## Highlights
+
+- **`legal_assessment_period` rewritten** (#383, #385, #386): a `fact_context`
+  question that asks for the first Commission procedural step and the
+  adoption date, stored as one `date_range`. 91 stored facts were repaired in
+  place and re-embedded.
+- **`cartel_period_matches_legal_assessment`**: a new deterministic fact, with
+  no LLM call. First corpus run: 32 `True`, 361 `False`, 394 `NA`.
+- **`Main_Main_Pipeline --limit N`**: runs the plan for only the first N
+  decisions, through every chapter
+- **Sturdier extraction envelope**: when the LLM leaves out the
+  `extracted_facts` wrapper, the answer is now wrapped and kept. Before, it
+  was rejected and stopped the run.
+- **No materialized views left** (#339): `lei2company_canonical_matches_mv` is
+  now the frozen table `lei2company_canonical_matches_tbl` (1075 rows)
+
+---
+
+## New features
+
+### Facts
+
+| Fact | Pipeline | What it does |
+|---|---|---|
+| `legal_assessment_period` | `fact_context` (was `heideltime_cartel_period`) | Start: the earliest Commission procedural step (complaint, notification, leniency application, inspection, first request for information or opening of proceedings). End: `eu_commission_decision_date`. Infringement dates and later court steps are ignored. Output `date_range` (`YYYY-MM-DD : YYYY-MM-DD`, at the precision the text gives). Gated on a non-NA decision date. |
+| `cartel_period_matches_legal_assessment` | `period_match` (`pipelines/legal/period_match.py`, `CartelLegalPeriodMatchModule`) | Compares the start dates of `cartel_period` and `legal_assessment_period`. `True` when they are less than `CARTEL_LEGAL_PERIOD_MATCH_MONTHS` (12) apart, `False` when further apart, `NA` when either start is missing. A partial date counts from its first day, as in the SQL view `facts_cartel_legal_period_category_vw`. Both inputs are `context_facts`, so an NA input gives `NA` instead of skipping the fact. Both are recorded as `derived_from` lineage. |
+
+- Both facts ship with `run_state_active: false`. Run them on purpose with
+  `--filter-fact` or `--refresh-fact`.
+- A first look at the `True` cases
+  ([quest cartel period legal assessment match](docs/quest%20cartel%20period%20legal%20assessment%20match.md)):
+  the three largest are real overlaps that follow from the case type (a
+  notified agreement, an ongoing Article 82 abuse, a public clause). They are
+  not cases where the same event was taken twice. On its own, `True` means
+  "check the case type", not "extraction error".
+
+### Pipeline orchestration
+
+- **`--limit N`** ([Design Main_Main_Pipeline](docs/Design%20Main_Main_Pipeline.md),
+  "Sampling with `--limit N`"): the plan is cut to the first N decision ids,
+  in sorted order. The same N decisions run through every chapter, so
+  refreshed facts never sit next to stale summaries. Estimates shrink in
+  proportion. A limited plan never moves the download baseline. `--limit`
+  together with `--resume`, or a value below 1, is a usage error (exit 2).
+- The per-step subprocess logs move from `<CELEX_DOCS_DIR>/pipeline_state/logs`
+  to the project's gitignored `logs/` folder (`PIPELINE_LOG_DIR`, part of
+  #334). The run plans stay under `PIPELINE_STATE_DIR`.
+
+### Reporting and scripts
+
+- **`scripts/report_upd.sh`**: builds the standard and the eddy XLSX reports
+  from the same snapshot and copies both into `reports/`. It checks for a new
+  workbook rather than trusting the exit code.
+- **`scripts/release_cartelex.sh`** publishes only the newest pair of reports
+- **`scripts/docker-trim.sh`** (replaces `docker-image-prune.sh`): removes
+  the oldest unused images until the total is below 30 GB, with `DRY=1` and a
+  `PROTECT` regex
+- [Runbook Dev 2 Prod CICD](docs/ci-cd/Runbook%20Dev%202%20Prod%20CICD.md)
+
+---
+
+## Fixes
+
+### Extraction
+- `ExtractionResult` now wraps a bare row or a bare row list into
+  `extracted_facts` (#383). Run `20261126072506` had stopped on
+  38344_5856_3 because the LLM left the wrapper out.
+- `join_start_end_pair` (shared with `HeideltimeCartelPeriodResult`) joins
+  `start`/`end` or `start_date`/`end_date` keys, including ones nested under
+  `period`, into `date_range`
+- `_normalize_date_range_rows` maps a row keyed by the fact's own name onto
+  `date_range` (#385)
+
+### Data repair (#385, #386)
+- 91 `legal_assessment_period` facts rewritten to `[{"date_range": "A : B"}]`
+  and re-embedded
+- `FactEmbeddingLoaderQwen` now updates `value_txt` when it re-embeds a fact.
+  Before, a new vector sat next to stale text.
+- The three gated-out `legal_assessment_period` facts (37990_3581_18,
+  38745_32_1, 38113_250_8) were deleted, because their decision date is NA.
+  Their `eu_commission_decision_date` is now stored as `NA` (#381).
+
+### Other
+- `pg_restore.sh`: the cleanup trap runs `hash -r`, so it still removes the
+  multi-GB archive copy from the container after the `docker` binary moved
+  during a long restore
+- `test_e2e_summary_synonym_fallback` now checks only the refusal phrase
+  (#384)
+
+---
+
+## Upgrade notes
+
+1. **Apply `migrate_freeze_lei2company_canonical_matches.sql`**, then
+   `schema_comments.sql`. The table does not refresh with new canonical
+   names. Its defining `SELECT` is in the migration.
+2. **No new settings beyond** `CARTEL_LEGAL_PERIOD_MATCH_MONTHS` (default 12).
+   `PIPELINE_LOG_DIR` now defaults to `<PRJ_ROOT_DIR>/logs`.
+3. **Re-extract `legal_assessment_period`** with the new question (try it
+   first with `--refresh-fact legal_assessment_period --limit 5 --only facts`).
+   Then run `--filter-fact cartel_period_matches_legal_assessment`.
+
+## Known limitations
+
+- `legal_assessment_period` often starts too late: the LLM prefers a later
+  formal step over an earlier informal one, in all three cases checked
+  (open issue 20261127). `heideltime_event_agg` keeps at most 12 events, so
+  an early step may never reach the prompt.
+- `cartel_period` has the wrong end in two of those three cases (open issue
+  20261127)
+- #383 is still open: a single failed extraction ends a whole facts step
+  with exit 1
+- #381: decisions with no date in their text still have no
+  `eu_commission_decision_date`, and therefore no `legal_assessment_period`
+- The `case_summary` QA path returns an empty `evidence`, so
+  `is_insufficient_answer` flags every summary answer (open issue 20261126)
+
+---
+
 # v0.2.2 — End-to-end pipeline orchestrator, decision dates and provenance
 
 **Period:** 2026-11-07 (v0.2.0) to 2026-11-22
