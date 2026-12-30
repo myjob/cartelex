@@ -80,7 +80,7 @@ dependencies = [
     "numpy>=2.4,<3",
     "openpyxl>=3.1.5,<4",
     "polars>=1.39,<2",
-    "pyarrow>=25.0,<26",
+    "pyarrow>=26.0.1,<27",
 
     # --- Web service (uvicorn is not imported; it is the Dockerfile CMD) -----
     "fastapi>=0.136,<1",

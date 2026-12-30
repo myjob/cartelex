@@ -530,7 +530,7 @@ py-heideltime==1.0.6
     # via
     #   -c requirements.txt
     #   celex-facts (pyproject.toml)
-pyarrow==25.0.1
+pyarrow==26.0.1
     # via
     #   -c requirements.txt
     #   celex-facts (pyproject.toml)

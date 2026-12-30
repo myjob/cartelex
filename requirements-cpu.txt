@@ -271,7 +271,7 @@ psycopg-pool==3.3.0
     #   langchain-postgres
 py-heideltime==1.0.6
     # via celex-facts (pyproject.toml)
-pyarrow==25.0.1
+pyarrow==26.0.1
     # via celex-facts (pyproject.toml)
 pycountry==24.6.1
     # via celex-facts (pyproject.toml)
