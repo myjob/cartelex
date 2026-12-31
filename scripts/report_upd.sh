@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Refresh both fact reports and copy them into the repo's reports/ folder.
+# Refresh the three fact reports and copy them into the repo's reports/ folder.
 #
 # 1. reporting.report_celex_facts      -> celex_fact_report_<ts>.xlsx      (settings.REPORT_PATH)
 # 2. reporting.report_eddy_celex_facts -> eddy_celex_fact_report_<ts>.xlsx (settings.REPORT_PATH),
 #    fed the workbook from step 1 via --facts-report so both describe the same snapshot.
+# 3. reporting.report_niki_celex_facts -> niki_celex_fact_report_<ts>.xlsx (settings.REPORT_PATH),
+#    built on the workbooks from steps 1 and 2 (no database), joined with settings.REPORT_NIKI_HUMAN_XLSX_PATH.
 #
 # The standard report logs and swallows its own exceptions (exit 0), so success is
 # judged by a new workbook appearing, not by the exit code.
@@ -54,10 +56,20 @@ if [ -z "$EDDY_REPORT" ]; then
 fi
 echo "[report_upd] eddy report: $EDDY_REPORT"
 
+echo "[report_upd] niki report"
+"$PY" -m reporting.report_niki_celex_facts --eddy-report "$EDDY_REPORT" --facts-report "$FACTS_REPORT" --output-dir "$REPORT_DIR"
+NIKI_REPORT="$(newest_since_marker 'niki_celex_fact_report_*.xlsx')"
+if [ -z "$NIKI_REPORT" ]; then
+    echo "[report_upd] ERROR: niki report produced no workbook; see log above" >&2
+    exit 1
+fi
+echo "[report_upd] niki report: $NIKI_REPORT"
+
 mkdir -p "$DEST"
 if [ "$(realpath "$REPORT_DIR")" != "$(realpath "$DEST")" ]; then
-    cp -p "$FACTS_REPORT" "$EDDY_REPORT" "$DEST/"
+    cp -p "$FACTS_REPORT" "$EDDY_REPORT" "$NIKI_REPORT" "$DEST/"
 fi
 echo "[report_upd] copied to $DEST:"
 echo "  $(basename "$FACTS_REPORT")"
 echo "  $(basename "$EDDY_REPORT")"
+echo "  $(basename "$NIKI_REPORT")"

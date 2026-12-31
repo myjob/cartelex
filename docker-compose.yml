@@ -157,7 +157,8 @@ services:
       # CELEX_DB_PASSWORD, not POSTGRES_PASSWORD: ~/.bashrc exports the latter
       # globally (the cluster superuser), and the process environment beats
       # ./.env in compose, so reusing that name silently authenticated
-      # celex_facts with the superuser's password. Set it in ./.env.
+      # the app login with the superuser's password. Set it in ./.env: it is
+      # celex_user's password (the non-superuser application login, #337).
       #
       # CELEX_DB_URL_OVERRIDE, not DATABASE_URL, for exactly the same reason --
       # this one cost a 22-hour crash loop on 20260827. DATABASE_URL has a
@@ -170,7 +171,12 @@ services:
       # that frozen snapshot forever. Under the new name the in-network default
       # below cannot be clobbered by accident; set CELEX_DB_URL_OVERRIDE
       # deliberately to reach a database outside this compose project.
-      - 'DATABASE_URL=${CELEX_DB_URL_OVERRIDE-postgresql+psycopg://${CELEX_DB_USER-celex_facts}:${CELEX_DB_PASSWORD:?set CELEX_DB_PASSWORD in ./.env}@${CELEX_DB_HOST-postgres_db}:${CELEX_DB_PORT-5432}/${POSTGRES_DB-celex}}'
+      - 'DATABASE_URL=${CELEX_DB_URL_OVERRIDE-postgresql+psycopg://${CELEX_DB_USER-celex_user}:${CELEX_DB_PASSWORD:?set CELEX_DB_PASSWORD in ./.env}@${CELEX_DB_HOST-postgres_db}:${CELEX_DB_PORT-5432}/${POSTGRES_DB-celex}}'
+      # kb_sql login (celex_qa_ro: SELECT on facts and the graph views,
+      # read-only, 15 s timeout; #337). Set here, not taken from the baked
+      # config_main/.env, whose value points at localhost:5433 -- wrong inside
+      # the container, the same trap as DATABASE_URL above.
+      - 'QA_READONLY_DATABASE_URL=${CELEX_QA_RO_URL_OVERRIDE-postgresql+psycopg://celex_qa_ro:${CELEX_QA_RO_PASSWORD:?set CELEX_QA_RO_PASSWORD in ./.env}@${CELEX_DB_HOST-postgres_db}:${CELEX_DB_PORT-5432}/${POSTGRES_DB-celex}}'
       # Ollama runs on the LAN, not in this compose project and not on the
       # docker host -- same address the open-webui service above points at.
       # UI_LLM_PROVIDER defaults to "ollama", so this is the endpoint the UI

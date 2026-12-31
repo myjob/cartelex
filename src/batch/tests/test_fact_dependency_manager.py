@@ -10,13 +10,12 @@ import unittest
 from pathlib import Path
 
 from batch.fact_dependency_manager import (
-    CatalogueError,
     check_catalogue,
     dependents,
     execution_order,
-    load_structs,
 )
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import CatalogueError, load_structs
 
 
 def _fact(name: str, predecessors: list[str] | None = None, **extra: object) -> dict:
@@ -41,18 +40,47 @@ class TestLoadStructs(unittest.TestCase):
     """YAML problems surface as CatalogueError with a location."""
 
     def test_yaml_syntax_error_names_line(self) -> None:
-        path = _write("- target_fact_name: a\n  question: [unclosed\n")
+        path = _write("G:\n  a:\n    question: [unclosed\n")
         with self.assertRaises(CatalogueError) as ctx:
             load_structs(path)
         self.assertIn("line", str(ctx.exception))
         self.assertIn(str(path), str(ctx.exception))
 
-    def test_top_level_mapping_rejected(self) -> None:
+    def test_top_level_list_rejected(self) -> None:
         with self.assertRaises(CatalogueError):
-            load_structs(_write("target_fact_name: a\n"))
+            load_structs(_write("- target_fact_name: a\n"))
 
-    def test_list_loads(self) -> None:
-        self.assertEqual(load_structs(_write("- target_fact_name: a\n"))[0]["target_fact_name"], "a")
+    def test_groups_are_dropped_and_file_order_kept(self) -> None:
+        structs = load_structs(_write("G:\n  b:\n    question: q\nH:\n  a: {}\n"))
+        self.assertEqual(structs, [{"target_fact_name": "b", "question": "q"}, {"target_fact_name": "a"}])
+
+    def test_group_may_share_a_fact_name(self) -> None:
+        self.assertEqual(load_structs(_write("fines:\n  fines: {}\n")), [{"target_fact_name": "fines"}])
+
+    def test_duplicate_fact_in_group_rejected_with_line(self) -> None:
+        with self.assertRaises(CatalogueError) as ctx:
+            load_structs(_write("G:\n  a: {}\n  a: {}\n"))
+        self.assertIn("duplicate key 'a'", str(ctx.exception))
+        self.assertIn("line 3", str(ctx.exception))
+
+    def test_duplicate_fact_across_groups_names_both(self) -> None:
+        with self.assertRaises(CatalogueError) as ctx:
+            load_structs(_write("G:\n  a: {}\nH:\n  a: {}\n"))
+        self.assertIn("a: duplicate fact, in groups 'G' and 'H'", str(ctx.exception))
+
+    def test_fact_outside_a_group_rejected(self) -> None:
+        with self.assertRaises(CatalogueError) as ctx:
+            load_structs(_write("a:\n  question: q\n"))
+        self.assertIn("a: must be a group of facts", str(ctx.exception))
+
+    def test_group_or_fact_without_body_rejected(self) -> None:
+        for text in ("G:\n", "G:\n  a:\n"):
+            with self.subTest(text=text), self.assertRaises(CatalogueError):
+                load_structs(_write(text))
+
+    def test_name_repeated_in_body_rejected(self) -> None:
+        with self.assertRaises(CatalogueError):
+            load_structs(_write("G:\n  a:\n    target_fact_name: b\n"))
 
 
 class TestCheckCatalogue(unittest.TestCase):

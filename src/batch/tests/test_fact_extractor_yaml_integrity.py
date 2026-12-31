@@ -16,9 +16,8 @@ Run with:
 """
 import unittest
 
-import yaml
-
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import load_structs
 
 # Predecessors that are known to be dangling and are tracked in ISSUES.md rather
 # than fixed here.  The ``products`` family (predecessor of the NACE / OECD
@@ -29,9 +28,7 @@ KNOWN_DANGLING_PREDECESSORS: frozenset[str] = frozenset({"products"})
 
 def _load_catalog() -> list[dict]:
     """Load the fact catalog from the configured YAML path."""
-    with open(settings.FACT_EXTRACTOR_CONFIG_DIR, encoding="utf-8") as handle:
-        catalog = yaml.safe_load(handle)
-    return catalog if isinstance(catalog, list) else [catalog]
+    return load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
 
 
 def _predecessors(struct: dict) -> list[str]:
@@ -167,6 +164,14 @@ class TestFactExtractorYamlIntegrity(unittest.TestCase):
                 f"{fact} must declare companies_investigated as a predecessor",
             )
 
+    def test_companies_country_reads_addresses_without_being_gated(self):
+        """Addresses settle the country, but a decision without them still runs."""
+        country = next(
+            s for s in self.catalog if s["target_fact_name"] == "companies_country"
+        )
+        self.assertIn("companies_address", country.get("context_facts") or [])
+        self.assertNotIn("companies_address", _predecessors(country))
+
 
 
 class TestCartelPeriodInfringementGate(unittest.TestCase):
@@ -223,6 +228,52 @@ class TestCartelPeriodInfringementGate(unittest.TestCase):
 
     def test_case_summary_reads_the_gate_fact(self):
         self.assertIn(self.GATE, self.by_name["case_summary"]["context_facts"])
+
+
+class TestReportRouteFacts(unittest.TestCase):
+    """``report_route`` combines four optional route facts (docs/report_route.md)."""
+
+    SCHEMAS = {
+        "report_route_notification": "notifying_party, date",
+        "report_route_complaint": "complainant, date",
+        "report_route_commission": "basis, date",
+        "report_route_leniency": "applicant, date, triggered_case",
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.catalog = _load_catalog()
+        cls.by_name = {s["target_fact_name"]: s for s in cls.catalog}
+
+    def test_combined_fact_reads_the_routes_without_being_gated(self):
+        """An NA route is normal, so no route may be a predecessor."""
+        route = self.by_name["report_route"]
+        self.assertEqual(route["pipeline"], "report_route")
+        self.assertEqual(route["output_type"], "str")
+        self.assertEqual(_predecessors(route), [])
+        self.assertEqual(route["context_facts"], list(self.SCHEMAS))
+        self.assertTrue(route["force_override"], "a stored label must follow its routes; it costs no LLM call")
+
+    def test_route_facts_read_the_unscoped_document(self):
+        for name, schema in self.SCHEMAS.items():
+            with self.subTest(fact=name):
+                struct = self.by_name[name]
+                self.assertEqual(struct["pipeline"], "universal")
+                self.assertEqual(struct["output_schema"], schema)
+                self.assertNotIn("section_scope", struct)
+
+    def test_only_leniency_is_gated(self):
+        """An NA ``leniency_applicants`` skips the leniency question."""
+        for name in self.SCHEMAS:
+            expected = ["leniency_applicants"] if name == "report_route_leniency" else []
+            self.assertEqual(_predecessors(self.by_name[name]), expected, name)
+
+    def test_routes_run_before_the_combined_fact(self):
+        from batch.Main_ingest_generic_facts import FactIngestionOrchestrator
+
+        order = FactIngestionOrchestrator(description="test")._topological_order(self.catalog)
+        for name in self.SCHEMAS:
+            self.assertLess(order.index(name), order.index("report_route"), name)
 
 
 if __name__ == "__main__":

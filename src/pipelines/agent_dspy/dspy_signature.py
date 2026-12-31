@@ -1089,7 +1089,7 @@ class QAPlannerSignature(dspy.Signature):
        chained steps:
          (a) a FINDER step — kb_sql with an ILIKE filter over the
              classification facts ``companies_industry``, ``OECD_sector``,
-             ``case_title``, ``products_name`` (or doc_search for free-text
+             ``case_title``, ``products`` (or doc_search for free-text
              entities), projecting DISTINCT celex_id;
          (b) a DEPENDENT step with ``input_from_step`` set to the finder's
              step_id and the literal placeholder ``{celex_ids}`` in its SQL:
@@ -1099,7 +1099,7 @@ class QAPlannerSignature(dspy.Signature):
          Step 1 (kb_sql):
            SELECT DISTINCT celex_id FROM celex_facts.facts
            WHERE name IN ('companies_industry','OECD_sector','case_title',
-                          'products_name')
+                          'products')
              AND value_md ILIKE '%brew%'
          Step 2 (kb_sql, input_from_step=1):
            SELECT celex_id, name, value_md FROM celex_facts.facts

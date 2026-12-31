@@ -54,7 +54,9 @@ from pipelines.legal.recital_count import (
     line_start_marker,
     recital_part,
 )
+from pipelines.legal.fine_status import NoFineBasis, NoFineImposed, decide_no_fine, infringement_is_false
 from pipelines.legal.period_match import match_periods
+from pipelines.legal.report_route import combine_routes, filled_rows
 from pipelines.legal.undertaking_count import count_undertakings, parse_roster
 from pipelines.nace.nace_tree import NaceTree
 from pipelines.rag.pgvector.book_chunk_repository import BookChunkRepository
@@ -1422,6 +1424,171 @@ class UndertakingCountModule(dspy.Module):
         )
 
 
+class SignatureBlockModule(dspy.Module):
+    """Commissioner from the decision's signature block (``case_commissioner``).
+
+    The name stands in the closing formula "For the Commission / <name> /
+    Member of the Commission", which shares no vocabulary with the question
+    and, when annexes follow it, is not among the document's last chunks. The
+    module finds the formula by text, extracts the name from those chunks
+    only, and hands over to the regular hybrid extraction when the formula is
+    absent or its chunks yield no name.
+
+    pipeline: signature_block
+    """
+
+    _SOURCE = "signature_block"
+
+    def __init__(
+        self,
+        sql_store: SQLFactStore,
+        chunk_repo: Any,
+        fallback: "UniversalFactModule",
+    ):
+        """Inject the stores and the fallback extraction.
+
+        Args:
+            sql_store: Fact store for the existing-fact check.
+            chunk_repo: Chunk store offering ``keyword_search(celex_id, keyword)``.
+            fallback: Hybrid extraction used when the signature path finds nothing.
+        """
+        super().__init__()
+        self.sql_store = sql_store
+        self.chunk_repo = chunk_repo
+        self.fallback = fallback
+        self.extract = dspy.ChainOfThought(GenericExtractionSignature)
+
+    def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Extract the commissioner of ``params.celex_id``.
+
+        Args:
+            params: Extraction parameters of ``case_commissioner``.
+
+        Returns:
+            dspy.Prediction: ``output`` is a ``FactOutput`` with source
+            ``signature_block`` and the signature chunks' doc_pos as
+            references, or the fallback's prediction.
+        """
+        prediction, _ = _check_fact_exists(self.sql_store, params)
+        if prediction:
+            return prediction
+
+        chunks = self.chunk_repo.keyword_search(
+            params.celex_id, settings.SIGNATURE_BLOCK_KEYWORD
+        )[: settings.SIGNATURE_BLOCK_MAX_CHUNKS]
+        if not chunks:
+            logger.info("No signature block in %s; hybrid fallback.", params.celex_id)
+            return self.fallback(params=params)
+
+        context = "\n---\n".join(f"[doc_pos: {c.doc_pos}]\n{c.chunk}" for c in chunks)
+        result = self.extract(
+            context=context,
+            target_fact_name=params.target_fact_name,
+            schema_description=_resolve_schema_description(params),
+            question=params.question,
+        )
+        _log_dspy_history("", params.target_fact_name, context=context)
+        items = result.output.extracted_facts
+        if _items_are_na(items):
+            logger.info("Signature block of %s named nobody; hybrid fallback.", params.celex_id)
+            return self.fallback(params=params)
+
+        return dspy.Prediction(
+            output=FactOutput(
+                items=items,
+                source=self._SOURCE,
+                references_doc=[c.doc_pos for c in chunks],
+            )
+        )
+
+
+class FinesModule(dspy.Module):
+    """Fines with an explicit "no fine imposed" value (``fines``).
+
+    Wraps the regular extraction and decides "no fine imposed" from evidence
+    only (:func:`pipelines.legal.fine_status.decide_no_fine`): a stored False
+    for ``case_commission_infringement`` skips the extraction unless the text
+    says a fine or periodic penalty is imposed (``settings.FINE_IMPOSED_REGEX``,
+    interim-measure decisions); an empty
+    extraction over a text without fine wording becomes the no-fine row. Any
+    other empty result stays empty, i.e. "not found".
+
+    pipeline: fines
+    """
+
+    _SOURCE = "fine_status"
+
+    def __init__(
+        self,
+        sql_store: SQLFactStore,
+        chunk_repo: Any,
+        extractor: "UniversalFactModule",
+    ):
+        """Inject the stores and the extraction.
+
+        Args:
+            sql_store: Fact store for the existing-fact check and the
+                infringement value.
+            chunk_repo: Chunk store offering ``select_regex_matches``.
+            extractor: The regular (hybrid, verified) fines extraction.
+        """
+        super().__init__()
+        self.sql_store = sql_store
+        self.chunk_repo = chunk_repo
+        self.extractor = extractor
+
+    def _no_fine(self, params: FactExtractorParamVO, row: NoFineImposed) -> dspy.Prediction:
+        """Wrap a no-fine row as the module's prediction.
+
+        Args:
+            params: Extraction parameters, for the log line.
+            row: The decided no-fine row.
+
+        Returns:
+            dspy.Prediction carrying the single no-fine row.
+        """
+        logger.info("fines %s: no fine imposed (%s)", params.celex_id, row.basis)
+        return dspy.Prediction(
+            output=FactOutput(items=[row.model_dump(mode="json")], source=self._SOURCE)
+        )
+
+    def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Extract the fines of ``params.celex_id`` or record that there are none.
+
+        Args:
+            params: Extraction parameters of ``fines``.
+
+        Returns:
+            dspy.Prediction: the no-fine row (source ``fine_status``) or the
+            extractor's prediction unchanged.
+        """
+        prediction, _ = _check_fact_exists(self.sql_store, params)
+        if prediction:
+            return prediction
+
+        rows = self.sql_store.select_fact4celex(
+            params.celex_id, settings.FINE_INFRINGEMENT_FACT_NAME
+        )
+        infringement = rows[-1].value_md if rows else None
+        if infringement_is_false(infringement):
+            if self.chunk_repo.select_regex_matches(params.celex_id, settings.FINE_IMPOSED_REGEX):
+                # A penalty is imposed despite no infringement finding (interim
+                # measures): the extraction decides, and an empty result stays
+                # "not found" since the text has fine wording.
+                return self.extractor(params=params)
+            return self._no_fine(params, NoFineImposed(basis=NoFineBasis.NO_INFRINGEMENT))
+
+        prediction = self.extractor(params=params)
+        if not _items_are_na(prediction.output.items):
+            return prediction
+
+        has_wording = bool(
+            self.chunk_repo.select_regex_matches(params.celex_id, settings.FINE_WORDING_REGEX)
+        )
+        row = decide_no_fine(infringement, extraction_empty=True, has_fine_wording=has_wording)
+        return self._no_fine(params, row) if row else prediction
+
+
 class CartelLegalPeriodMatchModule(dspy.Module):
     """Whether the cartel period starts with the legal assessment (``cartel_period_matches_legal_assessment``).
 
@@ -1501,6 +1668,97 @@ class CartelLegalPeriodMatchModule(dspy.Module):
         )
 
 
+class ReportRouteModule(dspy.Module):
+    """How the matter reached the Commission (``report_route``).
+
+    Deterministic and LLM-free: combines the four stored route facts via
+    :func:`pipelines.legal.report_route.combine_routes`. The inputs are YAML
+    ``context_facts``, not predecessors: ``NA`` is the normal answer for most
+    routes, and an ``NA`` predecessor would skip the fact. Each route that holds
+    a value is recorded as ``derived_from`` lineage.
+
+    pipeline: report_route
+    """
+
+    _REQUIRED_ROUTES = ("notification", "complaint", "commission")
+    _LENIENCY_ROUTE = "leniency"
+    _APPLICANTS_FACT_NAME = "leniency_applicants"
+    _SOURCE = "report_route"
+
+    def __init__(self, sql_store: SQLFactStore):
+        """Inject the fact store.
+
+        Args:
+            sql_store: Fact store holding the route facts.
+        """
+        super().__init__()
+        self.sql_store = sql_store
+
+    @staticmethod
+    def _rows(fact: Any) -> list[dict[str, Any]]:
+        """Return the rows of a stored fact that hold a value (JSON text or decoded)."""
+        value = json.loads(fact.value_json) if isinstance(fact.value_json, str) else fact.value_json
+        return filled_rows([row for row in value or [] if isinstance(row, dict)])
+
+    def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Combine the route facts of ``params.celex_id``.
+
+        Args:
+            params: Extraction parameters; ``celex_id`` selects the route facts,
+                ``force_override`` bypasses the existing-fact check.
+
+        Returns:
+            dspy.Prediction: ``output`` is a ``FactOutput`` with one item
+            ``{target_fact_name: label}`` and one lineage source per route fact
+            that holds a value.
+
+        Raises:
+            ValueError: If the notification, complaint or commission fact was
+                never extracted; ``NA`` would look like a finding.
+        """
+        prediction, _ = _check_fact_exists(self.sql_store, params)
+        if prediction:
+            return prediction
+
+        inputs = {}
+        for route in self._REQUIRED_ROUTES:
+            rows = self.sql_store.select_fact4celex(params.celex_id, f"report_route_{route}")
+            if not rows:
+                raise ValueError(f"Missing prerequisite fact: 'report_route_{route}'")
+            inputs[route] = rows[-1]
+        # Without applicants the leniency question is skipped, so a stored row is stale.
+        applicants = self.sql_store.select_fact4celex(params.celex_id, self._APPLICANTS_FACT_NAME)
+        leniency = self.sql_store.select_fact4celex(params.celex_id, f"report_route_{self._LENIENCY_ROUTE}")
+        if leniency and applicants and self._rows(applicants[-1]):
+            inputs[self._LENIENCY_ROUTE] = leniency[-1]
+
+        routes = {route: self._rows(row) for route, row in inputs.items()}
+        label = combine_routes(**routes)
+        logger.info("%s %s: %s", params.target_fact_name, params.celex_id, label)
+        lineage = [
+            LineageSourceVO(
+                source_type="fact",
+                celex_id=params.celex_id,
+                source_fact_id=row.id,
+                description=f"fact:report_route_{route}",
+                extraction_method=params.target_fact_name,
+                relation_type="derived_from",
+                pipeline=params.pipeline,
+                dspy_module=type(self).__name__,
+            )
+            for route, row in inputs.items()
+            if routes[route]
+        ]
+        return dspy.Prediction(
+            output=FactOutput(
+                items=[{params.target_fact_name: label}],
+                source=self._SOURCE,
+                references_doc=None,
+                lineage_sources=lineage or None,
+            )
+        )
+
+
 # -----------------------------------------
 
 
@@ -1541,6 +1799,10 @@ class FactContextModule(dspy.Module):
     """
     A pipeline variant that entirely bypasses semantic hybrid search, acting strictly on
     the extracted textual context of its defined `predecessors` dependencies.
+
+    Predecessors are mandatory: a missing one raises and an ``NA`` one yields an
+    empty output. ``context_facts`` are appended best-effort: a missing or ``NA``
+    entry is left out of the prompt and never gates the fact.
     """
 
     def __init__(self, sql_store: SQLFactStore):
@@ -1548,7 +1810,65 @@ class FactContextModule(dspy.Module):
         self.sql_store = sql_store
         self.extract = dspy.ChainOfThought(DependentFactExtractionSignature)
 
-    def forward(self, params: FactExtractorParamVO):
+    def _read_context_facts(
+        self, params: FactExtractorParamVO
+    ) -> tuple[list[str], list[LineageSourceVO]]:
+        """Read the optional ``context_facts`` that hold a value.
+
+        Args:
+            params: Extraction parameters; names also listed under
+                ``predecessors`` are skipped, since those are read already.
+
+        Returns:
+            The prompt sections and one ``derived_from`` lineage source per
+            fact used, both in ``context_facts`` order.
+        """
+        sections: list[str] = []
+        lineage: list[LineageSourceVO] = []
+        for name in params.context_facts:
+            if name in params.predecessors:
+                continue
+            rows = [
+                row
+                for row in self.sql_store.select_fact4celex(params.celex_id, name)
+                if (row.value_md or "").strip() not in ("", "NA")
+            ]
+            if not rows:
+                logger.info(
+                    "Optional context fact '%s' absent for '%s' of %s.",
+                    name, params.target_fact_name, params.celex_id,
+                )
+                continue
+            value = "\n".join(row.value_md for row in rows)
+            sections.append(f"--- Context from {name} ---\n{value}")
+            lineage.append(
+                LineageSourceVO(
+                    source_type="fact",
+                    celex_id=params.celex_id,
+                    source_fact_id=rows[-1].id,
+                    description=f"fact:{name}",
+                    extraction_method=params.target_fact_name,
+                    relation_type="derived_from",
+                    pipeline=params.pipeline,
+                    dspy_module=type(self).__name__,
+                )
+            )
+        return sections, lineage
+
+    def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Extract the target fact from its predecessor and context facts.
+
+        Args:
+            params: Extraction parameters; ``predecessors`` names the mandatory
+                and ``context_facts`` the optional input facts.
+
+        Returns:
+            ``dspy.Prediction`` wrapping a ``FactOutput``; its
+            ``lineage_sources`` lists the context facts used, if any.
+
+        Raises:
+            ValueError: If a predecessor is missing or empty.
+        """
         source = "facts_context"
 
         prediction, _ = _check_fact_exists(self.sql_store, params, source_name=source)
@@ -1576,7 +1896,8 @@ class FactContextModule(dspy.Module):
             ant_md = "\n".join([f.value_md for f in ant_facts if f.value_md])
             context_parts.append(f"--- Context from {antecedent} ---\n{ant_md}")
 
-        context = "\n\n".join(context_parts)
+        optional_parts, lineage = self._read_context_facts(params)
+        context = "\n\n".join(context_parts + optional_parts)
 
         _check_context_token_limit(context, params.target_fact_name)
 
@@ -1596,6 +1917,7 @@ class FactContextModule(dspy.Module):
                 items=_normalize_date_range_rows(params, prediction.output.extracted_facts),
                 source=source,
                 references_doc=None,
+                lineage_sources=lineage or None,
             )
         )
 

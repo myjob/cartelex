@@ -34,6 +34,14 @@ class Config:
     # DB Schema settings
     DB_SCHEMA = os.getenv("DB_SCHEMA", "celex_facts")
     DB_SEARCH_PATH = os.getenv("DB_SEARCH_PATH", "celex_facts,public")
+
+    # Login of the kb_sql tool (role celex_qa_ro: SELECT on facts and the graph
+    # Q&A views, read-only, 15 s statement timeout; #337). Only the chat backend
+    # needs it, so it is optional here and enforced where the engine is built.
+    QA_READONLY_DATABASE_URL = os.getenv("QA_READONLY_DATABASE_URL", "")
+    # Rows of one kb_sql result handed to the synthesizer; more are cut and
+    # the evidence says the list is incomplete.
+    KB_SQL_MAX_ROWS = int(os.getenv("KB_SQL_MAX_ROWS", "500"))
     COLLECTION_NAME = os.getenv("COLLECTION_NAME", "celex_doc_chunks")
 
     # --- Case-identifier registry ---
@@ -46,7 +54,6 @@ class Config:
 
     # --------------------------------------------------------------------------
     # The main embedding model for vector store
-    # EMBEDDING_MODEL_qwen3 = os.getenv("EMBEDDING_MODEL_qwen3", "qwen3-embedding:8b")
     EMBEDDING_MODEL_qwen3 = os.getenv(
         "EMBEDDING_MODEL_qwen3", "qwen3-embedding:8b-local"
     )
@@ -455,6 +462,15 @@ class Config:
     # request ran into OLLAMA_TIMEOUT while the DGX kept answering.
     LLM_HUNG_SERVER_MIN_BATCH = int(os.getenv("LLM_HUNG_SERVER_MIN_BATCH", "3"))
 
+    # Serial passes over the CELEX ids that failed on an LLM timeout, run by
+    # BatchJobRunner after the main loop. Unlike LLM_NUM_RETRIES this re-runs
+    # the whole case, once, at the end of the batch and logged as such, so the
+    # failing request stays visible. Measured in ISSUES.md #225: the timeouts
+    # are transient server stalls -- the identical prompt succeeded in 10-16s
+    # on a later run -- so one pass recovers them without a pipeline resume.
+    # 0 disables it. Skipped when the batch looks like a hung server.
+    LLM_TIMEOUT_RETRY_PASSES = int(os.getenv("LLM_TIMEOUT_RETRY_PASSES", "1"))
+
     # Penalty applied to already-emitted tokens. Default 0.0 (no penalty) so
     # extraction output is bit-identical to the greedy baseline. Raise it (0.1
     # to 0.3) only when a run is confirmed to loop: it is the mitigation for a
@@ -715,6 +731,14 @@ class Config:
             str(Path(CELEX_DOCS_DIR) / "filtered_final_manifest.xlsx"),
         )
     )
+    # Niki's case sheet as mailed on 2026-12-28; its columns are joined to the
+    # facts by reporting.report_niki_celex_facts.
+    REPORT_NIKI_HUMAN_XLSX_PATH = os.path.expanduser(
+        os.getenv(
+            "REPORT_NIKI_HUMAN_XLSX_PATH",
+            str(Path(CELEX_DOCS_DIR) / "niki-report" / "cases_1964_2024_clean_long_JoB_20260310.xlsx"),
+        )
+    )
     # Hand-maintained index of Commission decisions, reconciled against the
     # extracted facts by batch.Main_recon_human_index
     # (docs/human_index2facts_recon.md).
@@ -968,6 +992,44 @@ class Config:
     # originals (none named by the follow-up's citation); a single or cited
     # donor keeps the 'fact' source default (4).
     PERIOD_INHERITANCE_UNION_TRUST_RANK = int(os.getenv("PERIOD_INHERITANCE_UNION_TRUST_RANK", "2"))
+
+    # --- Signature block (fact case_commissioner, SignatureBlockModule) ---
+    # The closing formula naming the commissioner: "For the Commission / <name>
+    # / Member of the Commission". Annexes often follow it, so it is looked up
+    # by text (ILIKE) rather than by position.
+    SIGNATURE_BLOCK_KEYWORD = os.getenv("SIGNATURE_BLOCK_KEYWORD", "For the Commission")
+    # Chunks matching the keyword fed to the extraction, latest first: the
+    # signature is the last occurrence; one more covers a quoted earlier one.
+    SIGNATURE_BLOCK_MAX_CHUNKS = int(os.getenv("SIGNATURE_BLOCK_MAX_CHUNKS", "2"))
+
+    # --- Fines no-fine decision (fact fines, pipelines/legal/fine_status.py) ---
+    # A decision with an empty fines extraction is stored as "no fine imposed"
+    # only when its text has none of this wording; otherwise the empty value
+    # stays "not found". One capture group (select_regex_matches); written in
+    # the syntax PostgreSQL ARE and Python re share, so no word boundaries
+    # (\m/\M vs \b). A stray match ("units of account" in turnover figures)
+    # errs toward "not found", the safe side.
+    FINE_WORDING_REGEX = os.getenv(
+        "FINE_WORDING_REGEX",
+        r"(?i)(fines? (?:of|totalling|amounting to) |following fines"
+        r"|fines? (?:is|are|shall be) (?:hereby )?imposed"
+        r"|amount of the fines?|units of account"
+        r"|periodic penalty payments?)",
+    )
+    # Narrow subset of FINE_WORDING_REGEX: wording that a penalty is actually
+    # imposed. A decision with infringement False that still matches (interim
+    # measures with periodic penalties: Ford-Werke CELEX-31982D0628, Boosey &
+    # Hawkes CELEX-31987D0500, Amazon AT_40462/AT_40703) keeps its extraction
+    # instead of the no_infringement shortcut.
+    FINE_IMPOSED_REGEX = os.getenv(
+        "FINE_IMPOSED_REGEX",
+        r"(?i)(periodic penalty payments?|following fines"
+        r"|fines? (?:is|are|shall be) (?:hereby )?imposed)",
+    )
+    # The fact whose stored False means the Commission found no infringement.
+    FINE_INFRINGEMENT_FACT_NAME = os.getenv(
+        "FINE_INFRINGEMENT_FACT_NAME", "case_commission_infringement"
+    )
 
     # --- Recital Count (fact recitals_max, pipelines/legal/recital_count.py) ---
     # Largest allowed step inside a recital chain. MinerU drops whole runs of

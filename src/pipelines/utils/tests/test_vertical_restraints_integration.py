@@ -26,14 +26,13 @@ import time
 import unittest
 
 import dspy
-import yaml
 
 from config.llm_thinking import THINKING_DISABLED, thinking_kwargs
 from config.settings import settings
 from extract.rag.hybrid_search import HybridSearch
 from extract.rag.ranker.flash_ranker import FlashRanker
 from pipelines.agent_dspy.dspy_protocols import FactOutput
-from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO
+from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO, load_structs
 from pipelines.agent_dspy.universal_modules import UniversalFactModule
 from pipelines.rag.pgvector.fact_repository import FactRepository
 from tools.celex_tools import CelexDatabaseToolkit
@@ -113,8 +112,7 @@ def _load_fact_param(celex_id: str, fact_name: str) -> FactExtractorParamVO:
     KeyError
         If fact_name is absent from FACT_EXTRACTOR.yaml.
     """
-    with settings.FACT_EXTRACTOR_CONFIG_DIR.open("r", encoding="utf-8") as fh:
-        entries = yaml.safe_load(fh)
+    entries = load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
     struct = next(
         (e for e in entries if e.get("target_fact_name") == fact_name), None
     )

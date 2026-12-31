@@ -14,11 +14,11 @@ import time
 import unittest
 
 import dspy
-import yaml
 from pydantic import BaseModel, Field
 
 from config.llm_thinking import THINKING_DISABLED, thinking_kwargs
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import load_structs
 
 logger = logging.getLogger(__name__)
 
@@ -158,9 +158,7 @@ def _load_questions(fact_names: list[str]) -> dict[str, str]:
     KeyError
         If any requested fact name is absent from the YAML config.
     """
-    yaml_path = settings.FACT_EXTRACTOR_CONFIG_DIR
-    with yaml_path.open("r", encoding="utf-8") as fh:
-        entries = yaml.safe_load(fh)
+    entries = load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
     index: dict[str, str] = {
         e["target_fact_name"]: e["question"]
         for e in entries

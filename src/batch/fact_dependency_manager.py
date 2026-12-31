@@ -12,57 +12,10 @@ them but is never gated by them). Two consumers use this module:
 """
 
 from graphlib import CycleError, TopologicalSorter
-from pathlib import Path
-
-import yaml
 
 from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO
 
 _CHECK_CELEX_ID = "CATALOGUE-CHECK"
-
-
-class CatalogueError(ValueError):
-    """The catalogue file cannot be read as a list of fact entries.
-
-    Attributes:
-        messages: One human-readable problem per entry.
-    """
-
-    def __init__(self, messages: list[str]) -> None:
-        """Store the problems and build the exception text from them.
-
-        Args:
-            messages: Problems found, each naming the file and location.
-        """
-        super().__init__("; ".join(messages))
-        self.messages = messages
-
-
-def load_structs(path: Path) -> list[dict]:
-    """Read the catalogue YAML as a list of fact entries.
-
-    Args:
-        path: Path of ``FACT_EXTRACTOR.yaml`` (or a copy).
-
-    Returns:
-        The raw entries in file order.
-
-    Raises:
-        CatalogueError: On a YAML syntax error (with line and column) or when
-            the top level is not a list.
-    """
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
-    except yaml.MarkedYAMLError as exc:
-        mark = exc.problem_mark or exc.context_mark
-        where = f"line {mark.line + 1}, column {mark.column + 1}" if mark else "unknown position"
-        raise CatalogueError([f"{path}: YAML syntax error at {where}: {exc.problem}"]) from exc
-    except yaml.YAMLError as exc:
-        raise CatalogueError([f"{path}: YAML error: {exc}"]) from exc
-    if not isinstance(data, list):
-        raise CatalogueError([f"{path}: top level must be a list of facts, got {type(data).__name__}"])
-    return data
 
 
 def _as_list(raw: object) -> list[str]:
@@ -95,7 +48,7 @@ def check_catalogue(structs: list[dict]) -> list[str]:
     ``na_fallback_fact`` is a defined fact. Then the whole graph must be acyclic.
 
     Args:
-        structs: Entries as returned by :func:`load_structs`.
+        structs: Entries as returned by ``fact_extractor_param.load_structs``.
 
     Returns:
         Problem messages, each naming the fact; empty when the catalogue is valid.

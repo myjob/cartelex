@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 from graphlib import TopologicalSorter
 
-import yaml
 import dspy
 
 from config.llm_factory import batch_profile, create_lm
@@ -21,7 +20,7 @@ from extract.rag.ranker.ranker_factory import create_ranker
 from extract.rag.hybrid_search import HybridSearch
 from extract.rag.enumeration_search import EnumerationSearch
 from extract.rag.hybrid_book_search import HybridBookSearchToolkit
-from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO
+from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO, load_structs
 from extract.rag.key_word_search import KeywordSearch
 from extract.rag.regex_retriever import RegexRetriever
 from pipelines.agent_dspy.universal_fact_extraction_pipeline import FactRagPipeline
@@ -34,7 +33,10 @@ from pipelines.agent_dspy.universal_modules import (
     RecitalCountModule,
     DecisionDateModule,
     UndertakingCountModule,
+    SignatureBlockModule,
+    FinesModule,
     CartelLegalPeriodMatchModule,
+    ReportRouteModule,
     BookKeywordModule,
     BookFactModule,
     BookFactChapterTitleModule,
@@ -81,7 +83,10 @@ PIPELINE_DSPY_MODULE_CLASSES: dict[str, type[dspy.Module]] = {
     "recital_count": RecitalCountModule,
     "decision_date": DecisionDateModule,
     "undertaking_count": UndertakingCountModule,
+    "signature_block": SignatureBlockModule,
+    "fines": FinesModule,
     "period_match": CartelLegalPeriodMatchModule,
+    "report_route": ReportRouteModule,
     "doc_search": DocHybridSearchModule,
     "hybrid_search": FactContextModule,
     "fact_context": FactContextModule,
@@ -641,7 +646,14 @@ class FactIngestionOrchestrator:
             "undertaking_count": cls["undertaking_count"](
                 sql_store=shared_repo
             ),
+            "signature_block": cls["signature_block"](
+                sql_store=shared_repo, chunk_repo=chunk_repo, fallback=universal_agent
+            ),
+            "fines": cls["fines"](
+                sql_store=shared_repo, chunk_repo=chunk_repo, extractor=universal_agent
+            ),
             "period_match": cls["period_match"](sql_store=shared_repo),
+            "report_route": cls["report_route"](sql_store=shared_repo),
             "doc_search": cls["doc_search"](
                 sql_store=shared_repo, searcher=hybrid_search
             ),
@@ -710,12 +722,10 @@ class FactIngestionOrchestrator:
     def _load_yaml_configs(self, yaml_path) -> list | None:
         """Parse the YAML file into a list of fact-config structs."""
         try:
-            with open(yaml_path, "rt") as f:
-                data = yaml.safe_load(f)
+            return load_structs(yaml_path)
         except Exception as e:
             self.logger.error(f"Failed to load {yaml_path}: {e}")
             return None
-        return data if isinstance(data, list) else [data]
 
     def _filter_active_structs(
         self, structs: list, filter_fact: str | None, all_facts: bool = False
@@ -1153,7 +1163,7 @@ PYTHONPATH=~/a/celex-facts:~/a/celex-facts/src .venv/bin/python src/batch/Main_i
 
  .venv/bin/python src/batch/Main_ingest_generic_facts.py \
     --filter-celex-id 39530_2671_5  \
-    --filter-fact abuse_of_dominance \
+    --filter-fact infringement_category_abuse_of_dominance \
     --limit 1 \
     --overwrite
 
@@ -1344,7 +1354,7 @@ PYTHONPATH=~/a/celex-facts:~/a/celex-facts/src .venv/bin/python src/batch/Main_i
     
 .venv/bin/python src/batch/Main_ingest_generic_facts.py \
     --filter-celex-id CELEX-31975D0075 \
-    --filter-fact products_name \
+    --filter-fact products \
     --limit 1 \
     --overwrite
 
@@ -1365,7 +1375,7 @@ PYTHONPATH=~/a/celex-facts:~/a/celex-facts/src .venv/bin/python src/batch/Main_i
     
 .venv/bin/python src/batch/Main_ingest_generic_facts.py \
     --celex-list-file reports/product_name_na_facts_202606071109.csv \
-    --filter-fact products_name \
+    --filter-fact products \
     --overwrite
 
 
@@ -1394,7 +1404,7 @@ PYTHONPATH=~/a/celex-facts:~/a/celex-facts/src .venv/bin/python src/batch/Main_i
 
 .venv/bin/python src/batch/Main_ingest_generic_facts.py \
     --filter-celex-id 38745_32_1 \
-    --filter-fact     authorities_canoncial
+    --filter-fact     court_list_raw
 
 
 .venv/bin/python src/batch/Main_ingest_generic_facts.py \

@@ -16,14 +16,16 @@ from tools.fact_completeness_checker import (
 )
 
 _YAML = """
-- target_fact_name: products
-  run_state_active: true
-- target_fact_name: NACE_group_code
-- target_fact_name: leniency_granted
-  condition: |
-    leniency_case == "yes"
-- target_fact_name: services
-  run_state_active: false
+Market:
+  products:
+    run_state_active: true
+  NACE_group_code: {}
+Leniency:
+  leniency_granted:
+    condition: |
+      leniency_case == "yes"
+  services:
+    run_state_active: false
 """
 
 

@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import List, Optional, Any
 from pydantic import BaseModel, Field, field_validator
 import yaml
@@ -6,6 +7,101 @@ import logging
 from extract.rag.models.chunk_vo import SectionType
 
 logger = logging.getLogger(__name__)
+
+
+class CatalogueError(ValueError):
+    """The catalogue file cannot be read as groups of fact entries.
+
+    Attributes:
+        messages: One human-readable problem per entry.
+    """
+
+    def __init__(self, messages: list[str]) -> None:
+        """Store the problems and build the exception text from them.
+
+        Args:
+            messages: Problems found, each naming the file and location.
+        """
+        super().__init__("; ".join(messages))
+        self.messages = messages
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """``SafeLoader`` that rejects duplicate keys instead of keeping the last."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        """Build a mapping after checking that its keys are unique.
+
+        Args:
+            node: Mapping node of the parsed YAML.
+            deep: Whether nested nodes are constructed immediately.
+
+        Returns:
+            The constructed mapping.
+
+        Raises:
+            yaml.constructor.ConstructorError: If a key occurs twice.
+        """
+        seen: set[str] = set()
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                continue
+            if key_node.value in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key '{key_node.value}'", key_node.start_mark
+                )
+            seen.add(key_node.value)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_structs(path: str | Path) -> list[dict]:
+    """Read the catalogue YAML as a flat list of fact entries.
+
+    The file nests facts as group -> ``target_fact_name`` -> fields. The fact
+    name is the primary key, unique across all groups; the group only formats
+    the file and is dropped here.
+
+    Args:
+        path: Path of ``FACT_EXTRACTOR.yaml`` (or a copy).
+
+    Returns:
+        The entries in file order, each with its key as ``target_fact_name``.
+
+    Raises:
+        OSError: If the file cannot be read.
+        CatalogueError: On a YAML syntax error or duplicate key (with line and
+            column), when a fact name occurs in two groups, when a fact is not
+            nested in a group, or when it repeats ``target_fact_name`` in its body.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = yaml.load(handle, Loader=_UniqueKeyLoader)
+    except yaml.MarkedYAMLError as exc:
+        mark = exc.problem_mark or exc.context_mark
+        where = f"line {mark.line + 1}, column {mark.column + 1}" if mark else "unknown position"
+        raise CatalogueError([f"{path}: YAML error at {where}: {exc.problem}"]) from exc
+    except yaml.YAMLError as exc:
+        raise CatalogueError([f"{path}: YAML error: {exc}"]) from exc
+    if not isinstance(data, dict):
+        raise CatalogueError([f"{path}: top level must map groups to facts, got {type(data).__name__}"])
+    errors: list[str] = []
+    structs: list[dict] = []
+    group_of: dict[str, str] = {}
+    for group, facts in data.items():
+        if not isinstance(facts, dict) or not all(isinstance(body, dict) for body in facts.values()):
+            errors.append(f"{path}: {group}: must be a group of facts (group -> target_fact_name -> fields)")
+            continue
+        for name, body in facts.items():
+            if name in group_of:
+                errors.append(f"{path}: {name}: duplicate fact, in groups '{group_of[name]}' and '{group}'")
+            if "target_fact_name" in body:
+                errors.append(f"{path}: {name}: the key is the fact name, remove target_fact_name")
+            group_of[name] = group
+            structs.append({"target_fact_name": name, **body})
+    if errors:
+        raise CatalogueError(errors)
+    return structs
+
 
 class FactExtractorParamVO(BaseModel):
     """
@@ -104,13 +200,7 @@ class FactExtractorParamVO(BaseModel):
         Loads a list of FactExtractorParamVO instances from a YAML file.
         """
         try:
-            with open(yaml_path, 'rt') as f:
-                data = yaml.safe_load(f)
-            
-            # Accommodate both list architectures and single-dict architectural structures in the YAML
-            structs = data if isinstance(data, list) else [data]
-            
-            return [cls.from_yaml_struct(celex_id, struct, force_override) for struct in structs]
+            return [cls.from_yaml_struct(celex_id, struct, force_override) for struct in load_structs(yaml_path)]
         except Exception as e:
             logger.error(f"Failed to load YAML from {yaml_path}: {e}")
             return []
@@ -146,12 +236,15 @@ class FactExtractorParamVO(BaseModel):
     @classmethod
     def dump_to_yaml_file(cls, vos: List['FactExtractorParamVO'], yaml_path: str) -> None:
         """
-        Dumps a list of FactExtractorParamVO instances to a YAML file.
+        Dumps FactExtractorParamVO instances to a YAML file, keyed by fact name
+        under a single group ``Facts``.
         """
         try:
-            structs = [vo.to_yaml_struct() for vo in vos]
+            structs = {vo.target_fact_name: vo.to_yaml_struct() for vo in vos}
+            for struct in structs.values():
+                del struct["target_fact_name"]
             with open(yaml_path, 'wt') as f:
-                yaml.dump(structs, f, sort_keys=False, default_flow_style=False, indent=2)
+                yaml.dump({"Facts": structs}, f, sort_keys=False, default_flow_style=False, indent=2)
             logger.info(f"Successfully dumped {len(vos)} configs to {yaml_path}")
         except Exception as e:
             logger.error(f"Failed to dump YAML to {yaml_path}: {e}")

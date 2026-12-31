@@ -275,6 +275,7 @@ class RegexRetriever(Protocol):
         regex: str,
         section_types: Optional[list[str]] = None,
     ) -> list[dict[str, Any]]: ...
+    def count_section_chunks(self, celex_id: str, section_types: list[str]) -> int: ...
 
 
 class FactOutput(BaseModel):

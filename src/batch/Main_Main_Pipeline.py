@@ -335,11 +335,11 @@ def default_cli_deps() -> CliDeps:
     Returns:
         Deps on the real DB, DGX, GPU, scripts and terminal.
     """
-    from batch.fact_dependency_manager import load_structs
     from batch.main_pipeline.planner import PlannerRepository, build_plan, fillable_gaps, loader_rows
     from batch.main_pipeline.prerequisites import default_deps, gpu_ok, run_prerequisites
     from batch.main_pipeline.console import StepProgress
     from batch.main_pipeline.runner import StepRunner, default_run_fn
+    from pipelines.agent_dspy.fact_extractor_param import load_structs
     from pipelines.rag.pgvector.session import make_engine
     from tools.fact_completeness_checker import build_completeness_frame, fetch_rows, load_catalogue
 

@@ -27,11 +27,11 @@ import logging
 from pathlib import Path
 
 import polars as pl
-import yaml
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, text
 
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import load_structs
 from pipelines.rag.pgvector.session import make_engine
 
 logger = logging.getLogger(__name__)
@@ -114,9 +114,9 @@ def load_catalogue(path: Path = settings.FACT_EXTRACTOR_CONFIG_DIR) -> FactCatal
 
     Raises:
         OSError: If the YAML cannot be read.
-        yaml.YAMLError: If the YAML is malformed.
+        CatalogueError: If the YAML is malformed.
     """
-    structs = yaml.safe_load(path.read_text(encoding="utf-8"))
+    structs = load_structs(path)
     active = [s["target_fact_name"] for s in structs if s.get("run_state_active", True)]
     conditional = frozenset(
         s["target_fact_name"] for s in structs if s.get("condition") and s["target_fact_name"] in active

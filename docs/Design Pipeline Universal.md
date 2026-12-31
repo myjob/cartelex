@@ -239,15 +239,16 @@ allowing well-supported new ones.
 ## 4. Worked example — `fines`
 
 ```yaml
-- target_fact_name: fines
-  question: List all fines
-  output_schema: company, amount
-  verify_fact_name: company
-  pipeline: universal
-  predecessors: ["companies"]
-  # Restrict retrieval to the sections where amounts and orders live
-  # (section_type metadata from Main_classify_sections.py).
-  section_scope: [fines, operative]
+Fines:
+  fines:
+    question: List all fines
+    output_schema: company, amount
+    verify_fact_name: company
+    pipeline: universal
+    predecessors: ["companies"]
+    # Restrict retrieval to the sections where amounts and orders live
+    # (section_type metadata from Main_classify_sections.py).
+    section_scope: [fines, operative]
 ```
 
 Reading the record end to end:
@@ -322,12 +323,13 @@ the predecessor roster and searches the document *per entity*:
 Example consumer (`companies_address`):
 
 ```yaml
-- target_fact_name: companies_address
-  question: What is the registered address of this company ?
-  output_schema: "companies, address"
-  predecessors: ["companies_investigated"]
-  pipeline: detail_retriever
-  section_scope: [operative]   # addresses live in the addressee block
+Companies:
+  companies_address:
+    question: What is the registered address of this company ?
+    output_schema: "companies, address"
+    predecessors: ["companies_investigated"]
+    pipeline: detail_retriever
+    section_scope: [operative]   # addresses live in the addressee block
 ```
 
 Unlike `universal`, here the predecessor is *both* the gate and the driver:

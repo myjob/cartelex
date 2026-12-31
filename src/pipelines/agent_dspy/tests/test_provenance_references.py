@@ -423,9 +423,9 @@ class _FakeSearcher:
         self.calls: list[dict] = []
         self._chunks = chunks_by_query or {}
 
-    def search(self, celex_id, query, keyword, top_k):
+    def search(self, celex_id, query, top_k):
         self.calls.append(
-            {"celex_id": celex_id, "query": query, "keyword": keyword, "top_k": top_k}
+            {"celex_id": celex_id, "query": query, "top_k": top_k}
         )
         return self._chunks.get(query, [])
 

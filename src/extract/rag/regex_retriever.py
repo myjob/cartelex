@@ -46,7 +46,20 @@ class RegexRetriever:
         -------
         List[Dict[str, Any]]:
             List of distinct matches mapped to dictionaries, empty if no matches found.
+
+        When ``section_types`` is set but the document has no chunk of those
+        types (a section classifier miss), the search is repeated unscoped
+        and a warning is logged. A section that exists without a match stays
+        empty.
         """
+        if section_types and self.repo.count_section_chunks(celex_id, section_types) == 0:
+            logger.warning(
+                "No chunk of section_types %s in %s; regex search unscoped.",
+                section_types,
+                celex_id,
+            )
+            section_types = None
+
         logger.debug(
             f"Starting regex search for CELEX: '{celex_id}' with regex '{regex}'"
         )

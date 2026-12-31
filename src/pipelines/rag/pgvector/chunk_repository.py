@@ -884,6 +884,35 @@ class ChunkRepository:
 
         return [{"law_article": str(row[0])} for row in rows]
 
+    def count_section_chunks(self, celex_id: str, section_types: List[str]) -> int:
+        """Count a document's chunks classified as one of *section_types*.
+
+        Tells a section classifier miss (no chunk of the type at all) apart
+        from a section that exists but does not hold what a search looks for.
+
+        Parameters
+        ----------
+        celex_id:
+            The document identifier.
+        section_types:
+            Section types to count (``SectionType`` values or plain strings).
+
+        Returns
+        -------
+        int
+            Number of matching chunks; 0 when the document has none.
+        """
+        section_clause, section_params = self._section_type_clause(section_types)
+        sql = text(f"""
+            SELECT count(*)
+              FROM celex_facts.{self.embedding_table}
+             WHERE celex_id = :celex_id{section_clause}
+        """)
+        with self.engine.connect() as conn:
+            return int(
+                conn.execute(sql, {"celex_id": celex_id, **section_params}).scalar_one()
+            )
+
     def select_regex_matches(self, celex_id: str, regex: str) -> List[str]:
         """Return the distinct first capture groups of a regex over a document.
 

@@ -93,7 +93,7 @@ anywhere but your own machine.
                                         ▼
                        TokenTargetMarkdownSplitter  (header-preserving)
                                         │
-                            qwen3-embedding:8b (Ollama)
+                            qwen3-embedding:8b-local (Ollama)
                                         │
                                         ▼
         ┌──────────────────  PostgreSQL 18 + pgvector  ──────────────────┐
@@ -144,7 +144,7 @@ Design rules the code follows (see [CLAUDE.md](CLAUDE.md) for the full contract)
 | Python 3.12 (<3.14) | `.python-version` pins the interpreter |
 | PostgreSQL 18 + pgvector | supplied by the `pgvector/pgvector:pg18-trixie` image |
 | Docker + Docker Compose | for the database, Open WebUI, and the backend image |
-| LiteLLM  | currently Ollama endpoint with remote host with enough VRAM for `qwen3-coder:30b` and `qwen3-embedding:8b` |
+| LiteLLM  | currently Ollama endpoint with remote host with enough VRAM for `qwen3-coder:30b` and `qwen3-embedding:8b-local` |
 | Java runtime | required by `py-heideltime` (temporal extraction) |
 | NVIDIA Container Toolkit | optional; only for GPU cross-encoder reranking |
 | DeepSeek API key | optional; cloud LLM profiles |

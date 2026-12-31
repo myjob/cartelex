@@ -411,8 +411,9 @@ COMMENT ON COLUMN celex_facts.entity_edges.source_fact_id IS
 COMMENT ON VIEW celex_facts.company_case_relations_vw IS
   $$Flat company -> case relations, the read surface the Q&A planners query via
     kb_sql. Edge-derived, so company nodes with no edge never appear. Coverage
-    is partial by construction: the fines fact is empty for 431 of 744
-    decisions, and only 3680 of 9954 rows resolve to GLEIF.$$;
+    is partial by construction: the fines fact holds amounts for 341 of 786
+    decisions (400 record no fine imposed, 45 not found), and only 3680 of
+    9954 rows resolve to GLEIF.$$;
 COMMENT ON COLUMN celex_facts.company_case_relations_vw.relation IS
   $$One of participated_in, fined, leniency_applied, leniency_granted,
     leniency_rejected. Not sufficient on its own -- see source_fact_name. The
@@ -1068,3 +1069,20 @@ COMMENT ON COLUMN celex_facts.document_download_failures_vw.celex_number IS
   $$From decision_registry; NULL when the decision was never registered.$$;
 COMMENT ON COLUMN celex_facts.document_download_failures_vw.title IS
   $$From decision_registry; NULL when the decision was never registered.$$;
+
+
+-- ---------------------------------------------------------------------
+-- 12. Database roles (migrate_db_roles_least_privilege.sql, #337)
+--     Cluster-global; the roles must exist before this file runs.
+-- ---------------------------------------------------------------------
+
+COMMENT ON ROLE celex_owner IS
+  $$Owns schemas celex_facts and rule_facts and every object in them. No
+    login. Migrations run SET ROLE celex_owner so new objects land here.$$;
+COMMENT ON ROLE celex_user IS
+  $$Application login (batches, loaders, backend repositories) via
+    DATABASE_URL. Not a superuser; member of celex_owner for the runtime DDL
+    that create_all and the loaders still issue.$$;
+COMMENT ON ROLE celex_qa_ro IS
+  $$kb_sql login via QA_READONLY_DATABASE_URL. SELECT on facts and the three
+    graph Q&A views only; read-only transactions, 15 s statement timeout.$$;

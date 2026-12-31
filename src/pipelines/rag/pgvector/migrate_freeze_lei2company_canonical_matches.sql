@@ -32,7 +32,7 @@ BEGIN
                 AND matviewname = 'lei2company_canonical_matches_mv') THEN
     CREATE TABLE celex_facts.lei2company_canonical_matches_tbl AS
       SELECT * FROM celex_facts.lei2company_canonical_matches_mv;
-    ALTER TABLE celex_facts.lei2company_canonical_matches_tbl OWNER TO celex_facts;
+    ALTER TABLE celex_facts.lei2company_canonical_matches_tbl OWNER TO celex_owner;
     DROP MATERIALIZED VIEW celex_facts.lei2company_canonical_matches_mv;
   END IF;
 END

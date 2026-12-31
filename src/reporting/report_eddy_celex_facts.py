@@ -473,12 +473,15 @@ def build_reason_summary(explained: pl.DataFrame) -> pl.DataFrame:
         ["rows", "reason_code"], descending=[True, False])
 
 
-def export_eddy_report(sheets: dict[str, pl.DataFrame], output_dir: Path) -> Path:
+def export_eddy_report(sheets: dict[str, pl.DataFrame], output_dir: Path, prefix: str = OUTPUT_PREFIX,
+                       dtype_formats: dict[type[pl.DataType], str] | None = None) -> Path:
     """Write the report sheets to one timestamped workbook.
 
     Args:
         sheets: Sheet name -> frame, in sheet order; empty frames are skipped.
         output_dir: Target directory (created if missing).
+        prefix: File name before the timestamp.
+        dtype_formats: Excel number format per column type (default: polars' own).
 
     Returns:
         Path of the written workbook.
@@ -486,13 +489,13 @@ def export_eddy_report(sheets: dict[str, pl.DataFrame], output_dir: Path) -> Pat
     import xlsxwriter  # optional dependency of polars write_excel
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"{OUTPUT_PREFIX}_{datetime.now():%Y%m%d%H%M%S}.xlsx"
+    path = output_dir / f"{prefix}_{datetime.now():%Y%m%d%H%M%S}.xlsx"
     # strings_to_urls off: pipe-joined source_url cells exceed Excel's URL limit.
     workbook = xlsxwriter.Workbook(str(path), {"nan_inf_to_errors": True, "strings_to_urls": False})
     try:
         for name, frame in sheets.items():
             if not frame.is_empty():
-                frame.write_excel(workbook=workbook, worksheet=name)
+                frame.write_excel(workbook=workbook, worksheet=name, dtype_formats=dtype_formats)
     finally:
         workbook.close()
     return path
