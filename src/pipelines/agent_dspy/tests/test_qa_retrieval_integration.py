@@ -24,6 +24,7 @@ from config.settings import settings
 from extract.rag.hybrid_search import HybridSearch
 from extract.rag.ranker.flash_ranker import FlashRanker
 from pipelines.agent_dspy.dspy_signature import RetrievalPlan, RetrievalStep
+from pipelines.agent_dspy.fact_aggregator import FactAggregator, make_readonly_engine
 from pipelines.agent_dspy.retrieval_dispatch import KB_SCHEMA_DESCRIPTION
 from pipelines.agent_dspy.retrieval_modules import (
     QAExecutorModule,
@@ -36,27 +37,6 @@ from tools.celex_tools import CelexDatabaseToolkit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# CrossCaseAggregator — concrete implementation for integration tests
-# ---------------------------------------------------------------------------
-
-
-class FactAggregator:
-    """Read-only SQL execution over celex_facts.facts.
-
-    Satisfies the ``CrossCaseAggregator`` protocol.
-    """
-
-    def __init__(self, engine) -> None:
-        self.engine = engine
-
-    def aggregate_facts(self, sql: str) -> list[dict]:
-        with self.engine.connect() as conn:
-            result = conn.execute(text(sql))
-            columns = list(result.keys())
-            return [dict(zip(columns, row)) for row in result.fetchall()]
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +57,10 @@ class _QAIntegrationBase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not settings.QA_READONLY_DATABASE_URL:
+            raise unittest.SkipTest(
+                "QA_READONLY_DATABASE_URL is not set (kb_sql read-only login)"
+            )
         model_name = f"openai/{settings.LLM_MODEL_ID}"
         lm = dspy.LM(
             model_name,
@@ -89,7 +73,10 @@ class _QAIntegrationBase(unittest.TestCase):
 
         cls.fact_repo = FactRepository()
         cls.toolkit = CelexDatabaseToolkit(fact_repo=cls.fact_repo)
-        cls.aggregator = FactAggregator(engine=cls.fact_repo.engine)
+        cls.aggregator = FactAggregator(
+            make_readonly_engine(settings.QA_READONLY_DATABASE_URL),
+            settings.KB_SQL_MAX_ROWS + 1,
+        )
 
         ranker = FlashRanker()
         cls.hybrid_search = HybridSearch(

@@ -422,7 +422,7 @@ def _collect_fallback_references(
             continue
         try:
             chunks = searcher.search(
-                celex_id=celex_id, query=value, keyword="", top_k=3
+                celex_id=celex_id, query=value, top_k=3
             )
         except Exception as exc:
             logger.warning(

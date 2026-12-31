@@ -33,11 +33,13 @@ from unittest import mock
 import dspy
 from fastapi.testclient import TestClient
 
-import ui.backend_server.oi_dspy as oi_dspy
+from ui.backend_server.tests import import_oi_dspy
 from pipelines.agent_dspy.conversation_context import decode_pinned_context
 from pipelines.agent_dspy.dspy_signature import CelexValidationResult
 from pipelines.agent_dspy.retrieval_modules import RetrievalEvent
 from tools.tests.celex_index_fixture import FakeCelexChecker
+
+oi_dspy = import_oi_dspy()
 
 # Both aliases are registered by stacked decorators on the same handler, so each
 # is an independent route that can drift; every envelope assertion covers both.

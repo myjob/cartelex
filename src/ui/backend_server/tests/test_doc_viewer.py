@@ -13,7 +13,10 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-import ui.backend_server.oi_dspy as oi_dspy
+from ui.backend_server.tests import import_oi_dspy
+
+oi_dspy = import_oi_dspy()
+
 
 
 class DocViewerTests(unittest.TestCase):

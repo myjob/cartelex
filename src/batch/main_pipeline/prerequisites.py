@@ -14,8 +14,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from batch.fact_dependency_manager import CatalogueError, check_catalogue, load_structs
+from batch.fact_dependency_manager import check_catalogue
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import CatalogueError, load_structs
 
 logger = logging.getLogger(__name__)
 

@@ -6,12 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import dspy
-import yaml
 
 from config.settings import settings
 
 from pipelines.agent_dspy.universal_modules import FactSummaryModule
-from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO
+from pipelines.agent_dspy.fact_extractor_param import FactExtractorParamVO, load_structs
 from pipelines.agent_dspy.dspy_signature import CaseSummaryChapters
 from tools.celex_tools import CelexDatabaseToolkit
 
@@ -45,8 +44,7 @@ def _summary_params(**overrides) -> FactExtractorParamVO:
 
 def _case_summary_yaml_struct() -> dict:
     """Return the live ``case_summary`` entry of the fact catalog."""
-    with open(settings.FACT_EXTRACTOR_CONFIG_DIR, encoding="utf-8") as handle:
-        catalog = yaml.safe_load(handle)
+    catalog = load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
     return next(s for s in catalog if s["target_fact_name"] == "case_summary")
 
 

@@ -4,6 +4,10 @@ disable_existing_loggers: false
 formatters:
   simple:
     format: "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
+  # Prefixes every line of a multi-line message, so the file can be grepped.
+  per_line:
+    (): config.log_formatter.LinePrefixFormatter
+    fmt: "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
 
 handlers:
   console:
@@ -15,7 +19,7 @@ handlers:
   file:
     class: logging.handlers.TimedRotatingFileHandler
     level: INFO
-    formatter: simple
+    formatter: per_line
     filename: logs/application.log
     when: midnight
     interval: 1

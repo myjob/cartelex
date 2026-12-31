@@ -252,7 +252,7 @@ if __name__ == "__main__":
     # --- Qwen3 / Ollama ---
     # Reads settings.OLLAMA_HOST and settings.EMBEDDING_MODEL_qwen3 automatically.
     # Override via env vars or pass explicitly:
-    #   Qwen3OllamaEmbeddings(host="http://localhost:11434", model="qwen3-embedding:8b")
+    #   Qwen3OllamaEmbeddings(host="http://localhost:11434", model="qwen3-embedding:8b-local")
     from pipelines.rag.pgvector.embeddings.qwen3_embedding import Qwen3OllamaEmbeddings
 
     qwen3_ingestor = CelexMarkdownIngestor(

@@ -87,14 +87,14 @@ class TestRunPrerequisites(unittest.TestCase):
         self.assertNotIn("gpu memory", names)
 
     def test_yaml_syntax_error_fails_catalogue_check(self) -> None:
-        path = _write("- target_fact_name: a\n  question: [unclosed\n")
+        path = _write("G:\n  a:\n    question: [unclosed\n")
         failed = _failed(run_prerequisites(_deps(catalogue_path=path), set()))
         self.assertIn("line", failed["catalogue"])
 
     def test_dangling_predecessor_fails_declaration_check(self) -> None:
         path = _write(
-            "- target_fact_name: a\n  question: q\n  output_schema: ''\n  pipeline: universal\n"
-            "  predecessors: [ghost]\n"
+            "G:\n  a:\n    question: q\n    output_schema: ''\n    pipeline: universal\n"
+            "    predecessors: [ghost]\n"
         )
         failed = _failed(run_prerequisites(_deps(catalogue_path=path), set()))
         self.assertIn("ghost", failed["catalogue declarations"])

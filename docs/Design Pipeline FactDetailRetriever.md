@@ -181,14 +181,15 @@ roster being authoritative plus per-entity grounding.
 ## 5. Worked example — `companies_address`
 
 ```yaml
-- target_fact_name: companies_address
-  question: What is the registered address of this company ?
-  output_schema: "companies, address"
-  predecessors: ["companies_investigated"]
-  pipeline: detail_retriever
-  section_scope: [operative]   # addresses live in the addressee block
-  force_override: true
-  run_state_active: true
+Companies:
+  companies_address:
+    question: What is the registered address of this company ?
+    output_schema: "companies, address"
+    predecessors: ["companies_investigated"]
+    pipeline: detail_retriever
+    section_scope: [operative]   # addresses live in the addressee block
+    force_override: true
+    run_state_active: true
 ```
 
 > **Retrieval targeting matters.** Without `section_scope`, the per-entity

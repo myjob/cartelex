@@ -59,6 +59,12 @@ rm -rf ~/.docker/desktop
 
 # Janitor
 
+
+```
+uv cache prune -- delete unused entries
+pip cache purge
+```
+
 ```
 docker builder prune --filter until=72h      # build cache older than 3 days
 docker image prune                           # dangling (<none>) images only

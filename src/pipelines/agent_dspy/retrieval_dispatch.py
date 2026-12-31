@@ -3,9 +3,11 @@
 Encapsulates the seven retrieval tools (``kb_sql``, ``case_facts``,
 ``rag_search``, ``rag_search_in_case``, ``doc_search``, ``knowledge_search``,
 ``graph_search``) behind :class:`_ToolDispatcher`, each
-returning a typed :class:`EvidenceResult` (Rule 3).  The ``kb_sql`` tool is gated
-to read-only ``SELECT`` / ``WITH`` statements by :func:`_validate_read_only_sql`,
-and :data:`KB_SCHEMA_DESCRIPTION` is the schema string injected into the planner.
+returning a typed :class:`EvidenceResult` (Rule 3).  The ``kb_sql`` tool runs as
+the read-only ``celex_qa_ro`` login, which the database holds to SELECT on the
+advertised relations; :func:`_validate_read_only_sql` only checks the shape of
+one ``SELECT`` / ``WITH`` statement.  :data:`KB_SCHEMA_DESCRIPTION` is the schema
+string injected into the planner.
 
 DB clients and searchers are injected via the Provisioner pattern; this module
 imports only the shared text helpers from :mod:`retrieval_text` plus the
@@ -32,10 +34,7 @@ from pipelines.agent_dspy.dspy_protocols import (
 )
 from pipelines.graph.entity_graph_models import EdgeRelation, GraphNeighbourhood
 from pipelines.agent_dspy.dspy_signature import RetrievalStep
-from pipelines.agent_dspy.retrieval_text import (
-    _UNSTRUCTURED_TOPICS,
-    _clean_case_title,
-)
+from pipelines.agent_dspy.retrieval_text import _clean_case_title
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +102,9 @@ Fact names and their value_md TYPES:
     leniency_applicants, leniency_granted, leniency_rejected,
     fines, companies_investigated, companies_country,
     companies_address, company_recidivism, companies_industry,
-    authorities_canoncial,
     case_commissioner, case_summary, case_title,
     market_geographical, market_turbulence,
-    products, products_name,
+    products,
     decision_remedies,
     exemption_applicants, law_article_all_relevant,
     human_index_nace,
@@ -195,7 +193,7 @@ CORRECT PATTERNS:
   -- (stored values say 'brewing', never 'brewery').
   --   Step 1 (finder):
   SELECT DISTINCT celex_id FROM celex_facts.facts
-  WHERE name IN ('companies_industry','OECD_sector','case_title','products_name')
+  WHERE name IN ('companies_industry','OECD_sector','case_title','products')
     AND value_md ILIKE '%brew%';
   --   Step 2 (input_from_step=1):
   SELECT celex_id, name, value_md FROM celex_facts.facts
@@ -207,7 +205,7 @@ CORRECT PATTERNS:
   FROM celex_facts.facts p
   JOIN celex_facts.facts i ON p.celex_id = i.celex_id
   WHERE p.name = 'cartel_period'
-    AND i.name IN ('companies_industry','OECD_sector','case_title','products_name')
+    AND i.name IN ('companies_industry','OECD_sector','case_title','products')
     AND i.value_md ILIKE '%brew%';
 """
 
@@ -289,7 +287,8 @@ ANTI-PATTERNS (NEVER do these):
     3,680 of 9,954 rows resolved to GLEIF, so the rest would collapse into one
     meaningless NULL bucket. A country breakdown covers ~37% of rows: say so.
   X Presenting a count from these views as a corpus-wide total. Coverage is
-    partial: the `fines` fact is empty for 431 of 744 decisions, so
+    partial: the `fines` fact holds amounts for 341 of 786 decisions (400
+    record that no fine was imposed, 45 are not found), so
     relation = 'fined' counts are a FLOOR, not a census. Say so, or
     cross-check the denominator against celex_facts.facts.
   X Joining celex_facts.legal_provisions to case_provision_relations_vw — it
@@ -540,15 +539,25 @@ KB_SCHEMA_DESCRIPTION = build_kb_schema(
 
 
 def _validate_read_only_sql(sql: str) -> str:
-    """Validate that *sql* is a single, read-only SELECT statement.
+    """Check that *sql* has the shape of one SELECT / WITH statement.
 
-    Uses basic regex validation to block dangerous operations.
-    Returns the cleaned SQL string.
+    This is a fast, friendly error for the planner, not the safety boundary:
+    ``kb_sql`` runs as the read-only ``celex_qa_ro`` login, so the database
+    refuses writes, server-file reads and statements outside the granted
+    relations, and the row cap is applied by the driver (``FactAggregator``).
+    A keyword blocklist used to sit here; it let ``pg_read_file`` through and
+    rejected legal wording such as ``'%grant%'``.
 
-    Raises
-    ------
-    ValueError
-        If the SQL contains write operations or multiple statements.
+    Args:
+        sql: Statement as written by the planner, possibly fenced in markdown
+            or preceded by ``--`` comment lines.
+
+    Returns:
+        The statement without fences, leading comments and trailing ``;``.
+
+    Raises:
+        ValueError: If the text holds more than one statement or does not
+            start with ``SELECT`` or ``WITH``.
     """
     cleaned = sql.strip()
 
@@ -564,37 +573,12 @@ def _validate_read_only_sql(sql: str) -> str:
 
     cleaned = cleaned.rstrip(";")
 
-    # Block multiple statements
     if ";" in cleaned:
         raise ValueError("Multi-statement SQL is not allowed.")
 
     upper = cleaned.upper()
-
-    # Must start with SELECT or WITH (CTE)
     if not (upper.startswith("SELECT") or upper.startswith("WITH")):
         raise ValueError("Only SELECT / WITH queries are allowed.")
-
-    # Block write keywords
-    _BLOCKED = {
-        "INSERT",
-        "UPDATE",
-        "DELETE",
-        "DROP",
-        "ALTER",
-        "CREATE",
-        "TRUNCATE",
-        "GRANT",
-        "REVOKE",
-    }
-    # Tokenize on word boundaries to avoid false positives
-    tokens = set(re.findall(r"\b[A-Z]+\b", upper))
-    blocked_found = tokens & _BLOCKED
-    if blocked_found:
-        raise ValueError(f"Blocked SQL keywords detected: {blocked_found}")
-
-    # Enforce row limit if not already present
-    if "LIMIT" not in upper:
-        cleaned += " LIMIT 500"
 
     return cleaned
 
@@ -767,7 +751,10 @@ class _ToolDispatcher:
         rows = self.aggregator.aggregate_facts(safe_sql)
         if not rows:
             return EvidenceResult(text="[kb_sql] No rows returned.")
-        rows = self._enrich_with_case_titles(rows)
+        # The aggregator fetches one row past the cap, so a cut is visible.
+        cap = settings.KB_SQL_MAX_ROWS
+        truncated = len(rows) > cap
+        rows = self._enrich_with_case_titles(rows[:cap])
         # When the query projects the fact ``id`` column (e.g. the fact-name
         # fallback), capture it as a real edge; arbitrary planner SQL that omits
         # ``id`` simply yields no fact_ids.  The graph Q&A views project the
@@ -788,9 +775,13 @@ class _ToolDispatcher:
                 if isinstance(r, dict) and r.get("celex_id")
             )
         )
-        lines = [str(r) for r in rows]
+        text = "[kb_sql] " + "\n".join(str(r) for r in rows)
+        if truncated:
+            # First, not last: dispatch() cuts each step at _MAX_EVIDENCE_CHARS,
+            # which a full result of KB_SQL_MAX_ROWS rows always exceeds.
+            text = f"[kb_sql] truncated at {cap} rows; the list is incomplete.\n{text}"
         return EvidenceResult(
-            text="[kb_sql] " + "\n".join(lines),
+            text=text,
             fact_ids=fact_ids,
             celex_ids=celex_ids,
         )
@@ -911,17 +902,8 @@ class _ToolDispatcher:
     def _run_rag_search_in_case(self, case_id: str, query: str) -> EvidenceResult:
         if not case_id:
             return EvidenceResult(text="[rag_search_in_case] No case_id provided.")
-        # Extract a keyword from the query for the ILIKE pass.  The hybrid
-        # searcher skips keyword search when the query is a single
-        # unsplittable word — passing the full question as ``query`` avoids
-        # that gate, while the first matched unstructured-topic keyword
-        # feeds the ILIKE path reliably.
-        q_lower = query.lower()
-        keyword_for_ilike = next(
-            (t for t in _UNSTRUCTURED_TOPICS if t in q_lower), query
-        )
         chunks = self.hybrid_searcher.search(
-            celex_id=case_id, query=query, keyword=keyword_for_ilike, top_k=15
+            celex_id=case_id, query=query, top_k=15
         )
         if not chunks:
             return EvidenceResult(

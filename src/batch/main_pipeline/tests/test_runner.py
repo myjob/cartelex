@@ -316,10 +316,10 @@ class TestPlanToIngestSelection(_Base):
         return {s["target_fact_name"] for s in kwargs["yaml_params"]}, kwargs["force_facts"]
 
     def _plan_steps(self, **kw: object) -> list[StepPlan]:
-        from batch.fact_dependency_manager import load_structs
         from batch.main_pipeline.planner import build_plan
         from batch.main_pipeline.tests.test_planner import FakeRepo
         from config.settings import settings
+        from pipelines.agent_dspy.fact_extractor_param import load_structs
 
         structs = load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
         args = dict(refresh_facts=set(), completeness_gaps={}, loader={}, loader_file="l.xlsx",

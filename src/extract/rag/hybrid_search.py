@@ -130,6 +130,10 @@ class HybridSearch:
         reserve (the document's trailing chunks, steps 4b and 7). The result
         can therefore exceed ``top_k`` by up to
         ``_LEXICAL_RESERVE + settings.HYBRID_CLOSING_RESERVE`` chunks.
+
+        When ``section_types`` is set and neither leg finds a chunk, the
+        decision has no section of those types (a classifier miss); the
+        search is then repeated unscoped and a warning is logged.
         """
         logger.debug(
             f"Starting hybrid search for CELEX: '{celex_id}' with query '{query}'"
@@ -156,6 +160,18 @@ class HybridSearch:
             section_types=section_types,
         )
         logger.debug(f"PGVector Semantic search yielded {len(vector_chunks)} chunks.")
+
+        # 2b. Scope-empty fallback — the dense leg returns its nearest chunks
+        #     whenever any chunk of the scoped types exists, so both legs empty
+        #     means the section classifier found no such section in this
+        #     decision. Searching the whole document beats a silent empty fact.
+        if section_types and not fts_chunks and not vector_chunks:
+            logger.warning(
+                "No chunk of section_types %s in %s; retrying unscoped.",
+                section_types,
+                celex_id,
+            )
+            return self.search(celex_id=celex_id, query=query, top_k=top_k)
 
         vector_chunks_filtered = self.relative_scoring(
             vector_chunks=vector_chunks, delta=0.15

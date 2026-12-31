@@ -9,9 +9,9 @@ the chapter's sources.
 import re
 import unittest
 
-import yaml
 
 from config.settings import settings
+from pipelines.agent_dspy.fact_extractor_param import load_structs
 from pipelines.agent_dspy.case_summary_layout import (
     CHAPTERS,
     ChapterKind,
@@ -55,8 +55,7 @@ class LayoutContractTest(unittest.TestCase):
                 self.assertEqual(set(re.findall(r"'([A-Za-z_]+)'", description)), set(spec.sources))
 
     def test_every_context_fact_feeds_a_chapter_and_back(self) -> None:
-        with open(settings.FACT_EXTRACTOR_CONFIG_DIR, encoding="utf-8") as handle:
-            catalog = yaml.safe_load(handle)
+        catalog = load_structs(settings.FACT_EXTRACTOR_CONFIG_DIR)
         entry = next(s for s in catalog if s["target_fact_name"] == "case_summary")
         self.assertEqual(set(source_facts()), set(entry["context_facts"]))
 

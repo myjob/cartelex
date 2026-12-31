@@ -450,6 +450,8 @@ class BatchJobRunner:
                 self.logger.error(f"Failed CELEX IDs: {failure_detail}")
             self._abort_on_thermal(unprocessed, thermal_abort)
 
+        self._retry_timed_out(process_fn, context, args, failures, count)
+
         error_count = len(failures)
         success_count = count - error_count
         self.logger.info(
@@ -493,6 +495,76 @@ class BatchJobRunner:
                 code,
             )
         sys.exit(code)
+
+    def _retry_timed_out(
+        self,
+        process_fn,
+        context,
+        args: argparse.Namespace,
+        failures: dict[str, str],
+        count: int,
+    ) -> None:
+        """Re-run, serially, the CELEX ids whose only failure was an LLM timeout.
+
+        The timeouts are transient server stalls (ISSUES.md #225): the same
+        prompt succeeds on a later attempt, so a pass at the end of the batch
+        recovers the case instead of leaving it to the next pipeline resume.
+        The retry re-runs the whole case through ``process_fn``; a pipeline
+        that skips stored facts only repeats the fact that was lost.
+
+        Skipped when ``settings.LLM_TIMEOUT_RETRY_PASSES`` is 0 and when the
+        batch looks like a hung server (nothing succeeded in a batch of at
+        least ``settings.LLM_HUNG_SERVER_MIN_BATCH``): there every retry would
+        just burn another full ``OLLAMA_TIMEOUT``.
+
+        Args:
+            process_fn: The per-CELEX callable the main loop ran.
+            context: Context object passed through to ``process_fn``.
+            args: Parsed command-line arguments (``dry_run``, ``audit_file``).
+            failures: CELEX id -> error message; updated in place: a recovered
+                id is removed, a failed retry replaces the message.
+            count: Number of CELEX ids the main loop processed.
+
+        Raises:
+            Nothing: a ThermalAbort during the pass stops the pass and leaves
+            the remaining ids in ``failures``.
+        """
+        succeeded = count - len(failures)
+        if succeeded == 0 and len(failures) >= settings.LLM_HUNG_SERVER_MIN_BATCH:
+            return
+
+        for pass_no in range(1, settings.LLM_TIMEOUT_RETRY_PASSES + 1):
+            pending = [cid for cid in failures if cid in self._timed_out]
+            if not pending:
+                return
+            self.logger.warning(
+                "LLM timeout retry pass %d/%d over %d CELEX IDs: %s",
+                pass_no,
+                settings.LLM_TIMEOUT_RETRY_PASSES,
+                len(pending),
+                ", ".join(pending),
+            )
+            for celex_id in pending:
+                self._timed_out.discard(celex_id)
+                try:
+                    res, err, usage = self._safe_process_wrapper(
+                        process_fn, celex_id, context, args.dry_run
+                    )
+                except ThermalAbort as abort:
+                    # The case keeps its timeout failure and stays retryable
+                    # by the next resume; the abort itself is not re-raised so
+                    # the completion line and exit code still get written.
+                    self._timed_out.add(celex_id)
+                    self.logger.error(
+                        "LLM timeout retry stopped by thermal abort: %s", abort
+                    )
+                    return
+                self._write_audit_line(args.audit_file, celex_id, res, usage)
+                if err is None:
+                    del failures[celex_id]
+                    self.logger.info("LLM timeout retry recovered %s", celex_id)
+                else:
+                    failures[celex_id] = err
 
     def _write_audit_line(
         self, audit_file: str, celex_id: str, results, usage: UsageTotals

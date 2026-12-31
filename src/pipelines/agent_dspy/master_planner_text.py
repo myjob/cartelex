@@ -223,7 +223,7 @@ ROLE_FACT_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("OECD_sector", "companies_industry", "NACE_group_code", "NACE_class_code"),
     ),
     ("nace", ("NACE_group_code", "NACE_class_code")),
-    ("product", ("products", "products_name")),
+    ("product", ("products",)),
     ("court", ("court_list_raw", "court_list", "is_court_involved")),
     ("tribunal", ("court_list_raw", "court_list")),
     ("fine", ("fines",)),

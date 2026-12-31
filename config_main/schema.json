@@ -1,19 +1,21 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "array",
-  "items": {
+  "description": "Fact catalogue: group -> target_fact_name -> fact. Groups are formatting only.",
+  "type": "object",
+  "additionalProperties": {
+    "description": "Group of facts; formatting only, ignored by the loader.",
     "type": "object",
-    "properties": {
-      "target_fact_name": {
-        "type": "string",
-        "description": "The unique identifier for this fact."
-      },
-      "question": { "type": "string" },
-      "output_schema": { "type": "string" },
-      "pipeline": { "type": "string" },
-      "force_override": { "type": "boolean" },
-      "run_state_active": { "type": "boolean" }
-    },
-    "required": ["target_fact_name"]
+    "additionalProperties": {
+      "description": "One fact; its key is the target_fact_name, unique across all groups.",
+      "type": "object",
+      "properties": {
+        "target_fact_name": false,
+        "question": { "type": "string" },
+        "output_schema": { "type": "string" },
+        "pipeline": { "type": "string" },
+        "force_override": { "type": "boolean" },
+        "run_state_active": { "type": "boolean" }
+      }
+    }
   }
 }

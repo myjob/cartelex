@@ -39,7 +39,6 @@ from fastapi.responses import (
 )
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
-from sqlalchemy import text
 from typing import Iterable, Iterator, List
 
 from config.llm_factory import create_lm, ui_planner_profile
@@ -58,6 +57,7 @@ from pipelines.agent_dspy.knowledge_stage_filter import (
     is_meta_task_prompt,
     normalize_prompt,
 )
+from pipelines.agent_dspy.fact_aggregator import FactAggregator, make_readonly_engine
 from pipelines.agent_dspy.knowledge_probe import KnowledgeProbe
 from pipelines.agent_dspy.master_planner_module import MasterPlannerModule
 from pipelines.agent_dspy.retrieval_modules import QARetrievalPipeline
@@ -79,27 +79,6 @@ from tools.celex_tools import CelexDatabaseToolkit
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# CrossCaseAggregator — concrete implementation (same as integration tests)
-# ---------------------------------------------------------------------------
-
-
-class FactAggregator:
-    """Read-only SQL execution over celex_facts.facts.
-
-    Satisfies the ``CrossCaseAggregator`` protocol.
-    """
-
-    def __init__(self, engine) -> None:
-        self.engine = engine
-
-    def aggregate_facts(self, sql: str) -> list[dict]:
-        with self.engine.connect() as conn:
-            result = conn.execute(text(sql))
-            columns = list(result.keys())
-            return [dict(zip(columns, row)) for row in result.fetchall()]
-
-
-# ---------------------------------------------------------------------------
 # Provision all dependencies at startup
 # ---------------------------------------------------------------------------
 
@@ -114,7 +93,13 @@ logger.debug("Provisioning FactRepository, CelexDatabaseToolkit, HybridSearch")
 fact_repo = FactRepository()
 toolkit = CelexDatabaseToolkit(fact_repo=fact_repo)
 chunk_repo = toolkit.chunk_repo
-aggregator = FactAggregator(engine=fact_repo.engine)
+# kb_sql runs planner-written SQL: its own engine on the read-only
+# celex_qa_ro login, never the application pool (#337). Startup fails here
+# when QA_READONLY_DATABASE_URL is unset.
+aggregator = FactAggregator(
+    make_readonly_engine(settings.QA_READONLY_DATABASE_URL),
+    settings.KB_SQL_MAX_ROWS + 1,
+)
 # The UI's own reranker profile (settings.UI_RERANKER_BACKEND), so the batch
 # CLIs can keep the heavy cross-encoder while this service stays light.
 ui_ranker = ui_ranker_profile()

@@ -237,7 +237,7 @@ class HeidelTime(BaseModel):
         celex_id: str,
         fk_chunk_id: str,
         texts: List[str],
-        dcts: List[Optional[str]] = None,
+        dcts: Optional[List[Optional[str]]] = None,
     ) -> List[List[HeidelTimeVO]]:
         """Extract temporal expressions from *texts* and return HeidelTimeVOs.
 
@@ -249,7 +249,7 @@ class HeidelTime(BaseModel):
             :class:`HeidelTimeVO` objects found in that text.
         """
         if dcts is None:
-            dcts = [None] * len(texts)
+            dcts = [None for _ in texts]
 
         predictions: List[List[HeidelTimeVO]] = []
         for text, dct in zip(texts, dcts):

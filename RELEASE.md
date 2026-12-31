@@ -1,3 +1,168 @@
+# v0.2.4 — Report route, least-privilege database roles and explicit no-fine values
+
+**Period:** 2026-12-02 (v0.2.3) to 2026-12-31
+**Scope:** 34 commits, 127 files changed (+27.1k / -1.4k lines, of which about 18k are report exports)
+
+v0.2.3 rewrote the legal assessment period. This release answers a new
+question, how a case reached the Commission, with five `report_route` facts.
+It also fills two facts that were often empty: `fines` now says explicitly
+when no fine was imposed, and `case_commissioner` is read from the signature
+block. The chat backend no longer runs planner-written SQL as a superuser. It
+uses its own read-only login, **which must be set up before you upgrade**.
+The fact catalogue `FACT_EXTRACTOR.yaml` has a new, grouped layout.
+
+---
+
+## Highlights
+
+- **`report_route`** (#409): notification, complaint, Commission initiative or
+  leniency. Four facts are read by the LLM and a rule combines them. Stored
+  for 787 decisions; 734 name a route.
+- **Least-privilege database roles** (#337): the application runs as
+  `celex_user`, and the `kb_sql` chat tool as the read-only `celex_qa_ro`
+- **Explicit no-fine value** (#160): empty `fines` values fell from 418 to 45
+  of 786 decisions
+- **`case_commissioner` from the signature block** (#376): empty values fell
+  from 271 to 90 of 787 decisions
+- **LLM timeouts are retried at the end of a batch** (#225), so a short server
+  stall no longer costs a case
+- **New analysis workbook**: `report_niki_celex_facts` puts clean, typed fact
+  columns next to a hand-maintained case sheet
+
+---
+
+## New features
+
+### Facts
+
+| Fact | Pipeline | What it does |
+|---|---|---|
+| `report_route_notification`, `report_route_complaint`, `report_route_commission`, `report_route_leniency` | `universal` | One question per route, each with a date and the party or basis. The leniency question is skipped when `leniency_applicants` is `NA`. |
+| `report_route` | `report_route` (`pipelines/legal/report_route.py`, `ReportRouteModule`) | Combines the four facts by rule, without an LLM call. Several routes are joined with `;`. `NA` when no route was found; it never defaults to `Commission`. |
+| `authorities_involved` | `enumeration` | Public authorities named in the decision, with level and country. Replaces `authorities_canoncial`. Defined, but not yet extracted for the corpus (#408). |
+| `fines` | `fines` (was `universal`) | Adds an explicit `no_fine_imposed` value with its basis: `no_infringement` or `no_fine_wording`. An empty value now means "not found". |
+| `case_commissioner` | `signature_block` (was `universal`) | Reads the chunks that contain "For the Commission", latest first |
+| `companies_country` | `fact_context` | Uses `companies_address` as evidence. The question no longer allows guessing the country from the legal form (#405). |
+
+- The five route facts and `authorities_involved` ship with
+  `run_state_active: false`. For the route, name all five facts in
+  `--select-facts`.
+- `context_facts` are now optional inputs in `FactContextModule`: they enrich
+  the prompt and are recorded as `derived_from` lineage, but never gate the
+  fact.
+- `report_route` equals the case sheet in 441 of 599 comparable decisions
+  (73.6%); in 68 more the routes overlap. Definitions and results:
+  [report_route](docs/report_route.md),
+  [Design Report Route](docs/Design%20Report%20Route.md).
+
+### Reporting and tools
+
+- **`reporting.report_niki_celex_facts`**: built on the finished eddy
+  workbook, without a database. It adds clean columns (company names, recital
+  counts, fine totals, currency), the columns of the case sheet and a column
+  dictionary. Fine totals come in two versions, with a flag where they
+  differ, because jointly liable companies repeat the same amount.
+- **`tools.report_route_check`** scores the route against the case sheet.
+  **`tools.report_route_diff`** compares decision, book and sheet, with the
+  evidence for each.
+- **`scripts/report_upd.sh`** now builds all three workbooks from one snapshot
+- **`scripts/pg_dump.sh`** uploads the backup with `rclone` (`GDRIVE_DEST`)
+  and checks the remote before the dump starts. If the upload fails, the local
+  backup is kept and the script exits 1.
+- **`scripts/release_cartelex.sh`** also publishes the newest book-versus-facts
+  export
+
+### Batch and logging
+
+- `BatchJobRunner` re-runs cases that failed only on an LLM timeout, one by
+  one after the main loop (`LLM_TIMEOUT_RETRY_PASSES`, default 1, 0 disables).
+  It skips the retry when the server looks hung. Exit codes reflect the
+  outcome after the retry.
+- Every line of a multi-line log message now carries the timestamp and level,
+  so `logs/application.log` can be searched with `grep`
+
+---
+
+## Fixes
+
+### Security (#337)
+- `kb_sql` limits are enforced by the database: `SELECT` on the facts and
+  three graph views only, read-only, 15 s timeout. The keyword blocklist is
+  gone; it could be bypassed and rejected harmless literals such as
+  `'%grant%'`.
+- Results above `KB_SQL_MAX_ROWS` (500) are cut in the database, and the
+  answer says that the list is incomplete
+- Schemas and tables belong to `celex_owner`, a role without a login. The
+  obsolete superuser `ai` is dropped.
+
+### Retrieval
+- A section-scoped fact falls back to the whole document when the decision has
+  no section of that type (#366). 17 of 18 affected values were filled.
+- Case-scoped search and fallback citations work again in chat answers. Both
+  had failed silently on a removed `keyword=` argument.
+
+### Data
+- `companies_country`: 90 of the 92 decisions with a gap now have at least one
+  country (#405)
+- The QA prompts name `products` instead of the retired `products_name`
+
+---
+
+## Breaking changes
+
+- **`QA_READONLY_DATABASE_URL` is required** by the chat backend, which
+  refuses to start without it. Docker Compose needs `CELEX_QA_RO_PASSWORD` in
+  `./.env`.
+- **Docker Compose logs in as `celex_user`** instead of `celex_facts`.
+  `CELEX_DB_PASSWORD` must be the password of that role, or set
+  `CELEX_DB_USER`.
+- **`FACT_EXTRACTOR.yaml` is now a mapping**: group, then fact name, then
+  fields. `target_fact_name` is the key and no longer a field. The former list
+  layout, duplicate keys and duplicate fact names are rejected with an error.
+- **`fines` can hold a `no_fine_imposed` row**. Queries that treat every
+  `fines` row as an amount need a filter.
+
+## Upgrade notes
+
+1. **Create the roles** with `migrate_db_roles_least_privilege.sql`, passing
+   `-v celex_user_pwd=...` and `-v celex_qa_ro_pwd=...`, then apply
+   `schema_comments.sql`. On a new cluster do this before `pg_restore` (#357).
+2. **Transfer the ownership** with `migrate_db_roles_ownership.sql`, with no
+   batch running. Then point `DATABASE_URL` at `celex_user` and keep the admin
+   login in `ADMIN_DATABASE_URL` for `psql` and migrations. New migrations
+   start with `SET ROLE celex_owner;`.
+3. **Rebuild the backend** with
+   `docker compose up -d --no-deps --build celex-facts-backend-oi_dspy`.
+4. **Convert your own copy** of `FACT_EXTRACTOR.yaml` to the grouped layout.
+5. **Re-extract** `fines`, `case_commissioner` and `companies_country` to get
+   the new values.
+6. **Optional:** `migrate_delete_obsolete_facts_20261229.sql` deletes eight
+   fact names that no pipeline produces any more. It writes a backup first;
+   try it with `-v dry_run=1`.
+
+New settings, all with defaults: `KB_SQL_MAX_ROWS`, `LLM_TIMEOUT_RETRY_PASSES`,
+`SIGNATURE_BLOCK_KEYWORD`, `SIGNATURE_BLOCK_MAX_CHUNKS`, `FINE_WORDING_REGEX`,
+`FINE_IMPOSED_REGEX`, `FINE_INFRINGEMENT_FACT_NAME`,
+`REPORT_NIKI_HUMAN_XLSX_PATH`.
+
+## Known limitations
+
+- `report_route`: it is not decided whether a complaint about a notified
+  agreement makes the route mixed; this explains 48 of the 158 differences
+  from the sheet. The evidence verifier has no strategy for three of the route
+  facts, so `report_route` stays unverified.
+- `fines` lost three stored periodic penalties in the re-extraction, and at
+  least 27 of the 45 empty values are real misses (#393). For 19 decisions the
+  amounts give no total (#402).
+- `case_commissioner` can hold a placeholder or an unsupported name when the
+  decision has no signature line (#394)
+- `celex_user` can still change tables, because several loaders create them at
+  runtime (#399)
+- The period issues listed under v0.2.3 (start of `legal_assessment_period`,
+  end of `cartel_period`) are still open
+
+---
+
 # v0.2.3 — Legal assessment period, period-match check and sampled runs
 
 **Period:** 2026-11-22 (v0.2.2) to 2026-12-02

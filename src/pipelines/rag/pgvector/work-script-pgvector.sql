@@ -6047,6 +6047,7 @@ order by inserted_update_at desc
 
 
 SELECT 
+
     celex_id,
     target_fact_name,
     question,
@@ -6058,5 +6059,21 @@ SELECT
     duration,
     inserted_update_at
 FROM celex_facts.fact_ingestion_audit_trail_vw;
+
+
+----------------------
+-- recon human index vs genai
+
+SELECT status, celex_id, title, target, human_raw, extracted_raw, detail
+FROM celex_facts.human_index_recon
+where 1=1 
+--and status = 'conflict' AND verdict IS null
+ORDER BY content_tokens DESC NULLS LAST, celex_id, target;
+
+
+--------
+
+
+select * from facts where name like 'report_route%'
 
 

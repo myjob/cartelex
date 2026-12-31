@@ -65,7 +65,7 @@ Thin projections over `facts` that flatten specific fact names into columns.
 
 ## 3. Document corpus and embeddings
 
-Chunked decision text, book text and cached query vectors. Qwen3 (`qwen3-embedding:8b`) is the sole embedder.
+Chunked decision text, book text and cached query vectors. Qwen3 (`qwen3-embedding:8b-local`) is the sole embedder.
 
 | Relation | Type | Rows | Purpose | Detail doc |
 | --- | --- | --- | --- | --- |

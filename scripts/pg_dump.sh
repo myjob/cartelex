@@ -34,6 +34,7 @@ CONTAINER="${PG_CONTAINER:-celex-facts-postgres_db-1}"
 DB_USER="${PG_USER:-postgres}"
 DB_NAME="${PG_DATABASE:-celex}"
 HOST_BACKUP_DIR="${HOST_BACKUP_DIR:-~/a/postgres-docker/backups}"
+GDRIVE_DEST="${GDRIVE_DEST:-gdrive:backups}"
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
 backup_file="${HOST_BACKUP_DIR}/celex_${timestamp}.backup"
@@ -49,6 +50,20 @@ if [[ ! -w "${HOST_BACKUP_DIR}" ]]; then
     exit 1
 fi
 
+# List the Drive target with a live API call before dumping. This checks both the
+# login (the refresh token's expiry is not stored locally) and that the directory
+# exists (rclone copy would silently create a mistyped one). A failure only skips
+# the gdrive copy; the local dump still runs.
+gdrive_ok=true
+if ! probe_error="$(timeout -k 5 30 rclone lsf "${GDRIVE_DEST}" --max-depth 1 --retries 1 --low-level-retries 1 2>&1 >/dev/null)"; then
+    gdrive_ok=false
+    echo "WARNING: '${GDRIVE_DEST}' is missing or unreachable; the gdrive copy will be skipped." >&2
+    echo "${probe_error:-No response within 30 seconds.}" >&2
+    if [[ "${probe_error}" == *invalid_grant* ]]; then
+        echo "Token expired or revoked. Run: rclone config reconnect ${GDRIVE_DEST%%:*}:" >&2
+    fi
+fi
+
 echo "Dumping database '${DB_NAME}' from container '${CONTAINER}' as user '${DB_USER}'..."
 
 # Write to a temp file first so a failed dump never leaves a usable-looking
@@ -59,5 +74,21 @@ if docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -Fc -v "${DB_NAME}" > "${t
 else
     rm -f "${tmp_file}"
     echo "Dump failed." >&2
+    exit 1
+fi
+
+if [[ "${gdrive_ok}" != true ]]; then
+    echo "gdrive copy skipped (see the warning above); local backup kept at ${backup_file}." >&2
+    exit 1
+fi
+
+# Upload directly instead of copying to the rclone mount: with its write cache, cp
+# succeeds before the upload has happened. rclone copy waits for the upload and
+# verifies the result.
+echo "Uploading to ${GDRIVE_DEST}..."
+if rclone copy "${backup_file}" "${GDRIVE_DEST}" --stats 30s --stats-one-line --stats-log-level NOTICE; then
+    echo "Backup uploaded to ${GDRIVE_DEST}/$(basename "${backup_file}")"
+else
+    echo "Upload to '${GDRIVE_DEST}' failed; local backup kept at ${backup_file}." >&2
     exit 1
 fi

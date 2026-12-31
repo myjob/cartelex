@@ -21,11 +21,13 @@ from unittest import mock
 
 import dspy
 
-import ui.backend_server.oi_dspy as oi_dspy
+from ui.backend_server.tests import import_oi_dspy
 from pipelines.agent_dspy.dspy_signature import CelexValidationResult
 from pipelines.agent_dspy.retrieval_modules import RetrievalEvent
 from pipelines.agent_dspy.retrieval_router import RetrievalRouterModule
 from tools.tests.celex_index_fixture import FakeCelexChecker
+
+oi_dspy = import_oi_dspy()
 
 # The identifier from the reported session: a truncated CELEX number that
 # resolves to nothing (the real document is CELEX-32002D0180).

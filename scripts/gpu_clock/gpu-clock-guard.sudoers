@@ -1,0 +1,3 @@
+# Installed by celex-facts scripts/install_dgx_clock_guard.sh
+# Allows the thermal guard to cap and restore the GPU boost clock only.
+job ALL=(root) NOPASSWD: /usr/local/sbin/gpu-clock-guard

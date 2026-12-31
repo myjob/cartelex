@@ -205,20 +205,31 @@ class TestRetrievalStepQuery(unittest.TestCase):
 
 
 class TestValidateReadOnlySQL(unittest.TestCase):
-    """Unit tests for the SQL safety gate."""
+    """Unit tests for the SQL shape check (the database role enforces access)."""
 
     def test_valid_select(self):
         sql = "SELECT COUNT(*) FROM celex_facts.facts WHERE name = 'leniency_case'"
         result = _validate_read_only_sql(sql)
-        self.assertIn("SELECT", result)
-        # Should append LIMIT when missing
-        self.assertIn("LIMIT", result)
+        # Returned unchanged: the row cap lives in the driver, not in the SQL.
+        self.assertEqual(result, sql)
 
     def test_valid_select_with_limit(self):
         sql = "SELECT * FROM celex_facts.facts LIMIT 10"
         result = _validate_read_only_sql(sql)
-        # Should NOT double-add LIMIT
-        self.assertEqual(result.count("LIMIT"), 1)
+        self.assertEqual(result, sql)
+
+    def test_grant_literal_allowed(self):
+        """A literal naming a former blocklist word is legal-domain wording."""
+        sql = "SELECT celex_id FROM celex_facts.facts WHERE value_md ILIKE '%grant%'"
+        self.assertEqual(_validate_read_only_sql(sql), sql)
+
+    def test_update_literal_allowed(self):
+        """'update of the fine' is a query about the decision, not a write."""
+        sql = (
+            "SELECT celex_id FROM celex_facts.facts "
+            "WHERE value_md ILIKE '%update of the fine%'"
+        )
+        self.assertEqual(_validate_read_only_sql(sql), sql)
 
     def test_with_cte_allowed(self):
         sql = "WITH x AS (SELECT 1) SELECT * FROM x"
@@ -249,8 +260,7 @@ class TestValidateReadOnlySQL(unittest.TestCase):
             "WHERE relation = 'fined' AND company_country = 'DE'"
         )
         result = _validate_read_only_sql(sql)
-        self.assertIn("company_case_relations_vw", result)
-        self.assertIn("LIMIT", result)
+        self.assertEqual(result, sql)
 
 
 class TestGraphSchemaSection(unittest.TestCase):
@@ -306,7 +316,7 @@ class TestGraphSchemaSection(unittest.TestCase):
     def test_graph_section_carries_the_coverage_caveats(self):
         """Partial coverage must reach the LLM, or it reports floors as totals."""
         with_graph = build_kb_schema(True)
-        self.assertIn("431 of 744", with_graph)
+        self.assertIn("341 of 786", with_graph)
         self.assertIn("3,680 of 9,954", with_graph)
         self.assertIn("company_country", with_graph)
 
