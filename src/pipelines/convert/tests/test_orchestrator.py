@@ -201,6 +201,30 @@ class OrchestratorTest(unittest.TestCase):
         self.assertEqual(summary.counts, {"pdf_missing": 2})
         self.assertEqual(self.client.created, [])
 
+    def test_html_is_converted_without_the_server(self) -> None:
+        """An HTML file gets Markdown, language, master entry and audit row."""
+        item = self._item("a").model_copy(update={"local_file_pdf": str(self.tmp / "a.html")})
+        body = "".join(f"<p>{GERMAN}</p>" for _ in range(3))
+        Path(item.local_file_pdf).write_text(f"<html><body>{body}</body></html>", encoding="utf-8")
+        master = self._master({"a": {"local_file_pdf": item.local_file_pdf}})
+        summary = self._orch(master).run([item], ConversionMode.LAZY, False)
+        self.assertEqual(summary.counts, {"converted": 1})
+        self.assertEqual(self.client.created, [])
+        self.assertIn("Zuwiderhandlung", Path(item.local_file_md).read_text(encoding="utf-8"))
+        self.assertEqual(self.repo.languages, [("a", "DE")])
+        self.assertEqual(master.markdown_entry("a")[1], item.local_file_md)
+        self.assertEqual(self.repo.audits[0].parser_version, "html_markdown")
+        self.assertIsNone(self.repo.audits[0].mineru_api_url)
+
+    def test_html_without_text_fails_and_the_run_continues(self) -> None:
+        """An empty page is audited as failed; the PDF after it is converted."""
+        item = self._item("a").model_copy(update={"local_file_pdf": str(self.tmp / "a.html")})
+        Path(item.local_file_pdf).write_text("<html><body></body></html>", encoding="utf-8")
+        summary = self._orch().run([item, self._item("b")], ConversionMode.LAZY, False)
+        self.assertEqual(summary.counts, {"failed": 1, "converted": 1})
+        self.assertEqual(self.repo.audits[0].failure_reason, "result_invalid")
+        self.assertFalse(Path(item.local_file_md).exists())
+
     def test_converted_flow_writes_registry_then_master(self) -> None:
         item = self._item("a")
         master = self._master({"a": {"local_file_pdf": item.local_file_pdf}})

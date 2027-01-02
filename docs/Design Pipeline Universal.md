@@ -267,6 +267,12 @@ Reading the record end to end:
    operative sections — the parts of a decision where penalty amounts and orders sit —
    so the context is dense with amounts rather than diluted by the whole judgment.
 
+   In long decisions the search can still rank out the operative article that imposes the
+   fines. `FinesModule` therefore passes it as `required_chunks`: the operative chunks
+   matching `FINE_ARTICLE_REGEX` and up to `FINE_ARTICLE_WINDOW` chunks after them that
+   hold an amount (`FINE_AMOUNT_REGEX`). Only those the search left out are added, before
+   the ranked chunks; otherwise the prompt is unchanged.
+
 3. **Extraction (`output_schema: company, amount`).** `GenericExtractionSignature`
    receives the retrieved fines/operative chunks and is told to emit dict rows using
    exactly the keys `company` and `amount` (and nothing else). It produces rows like

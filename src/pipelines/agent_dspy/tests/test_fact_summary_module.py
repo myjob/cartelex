@@ -238,13 +238,13 @@ class TestFactSummaryModuleIntegration(unittest.TestCase):
 
         model_name = f"openai/{settings.LLM_MODEL_ID}"
         lm = dspy.LM(
-            model_name,
+            model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=True,
             **thinking_kwargs(model_name),
         )
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
         self.toolkit = CelexDatabaseToolkit()
         self.module = FactSummaryModule(sql_store=self.toolkit.fact_repo)
 

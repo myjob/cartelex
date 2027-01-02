@@ -7,7 +7,7 @@ Run from ``src/``:
 import unittest
 from unittest.mock import MagicMock
 
-from langchain_core.documents import Document
+from pipelines.utils.rag_types import Document
 
 from pipelines.rag.pgvector.embeddings.celex_chunks2pgvector import CelexMarkdownIngestor
 

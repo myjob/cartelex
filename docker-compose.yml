@@ -47,11 +47,15 @@ services:
       - ~/a/postgres-docker/backups:/var/lib/pgadmin/storage/job_me.com:z
 
   # https://github.com/open-webui/open-webui/pkgs/container/open-webui
-  # docker pull ghcr.io/open-webui/open-webui:git-8faaf2c-ollama
+  # The Open WebUI version is pinned in Dockerfile-celex-facts-webui. A newer
+  # version migrates the database in the open-webui volume and an older one
+  # cannot read it afterwards: back up the volume before an upgrade
+  # (docs/infra/Backup open-webui container before upgrade.md).
   open-webui:
-    # image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG-main}
-    # image: ghcr.io/open-webui/open-webui:git-8faaf2c-ollama
-    image: ghcr.io/open-webui/open-webui:v0.11.1
+    build:
+      context: .
+      dockerfile: Dockerfile-celex-facts-webui
+    image: celex-facts-webui:local
     container_name: open-webui
     volumes:
       - open-webui:/app/backend/data
@@ -73,15 +77,13 @@ services:
     environment:
       - 'OLLAMA_BASE_URL=http://localhost:11434'
       - 'WEBUI_SECRET_KEY='
-      # Pre-register the celex-facts backend as an OpenAI-compatible connection
+      # Dockerfile-celex-facts-webui pre-registers the celex-facts backend as an
+      # OpenAI-compatible connection (ENABLE_OPENAI_API, OPENAI_API_BASE_URLS),
       # so a fresh open-webui volume needs no Admin > Settings > Connections
-      # setup. In-network address: the published host port is irrelevant here.
-      # The key is unused (oi_dspy does no auth) but must be non-empty --
+      # setup. Only the key is set here. It is unused (oi_dspy does no auth) but must be non-empty --
       # OPENAI_API_KEYS falls back to OPENAI_API_KEY when blank.
-      - 'ENABLE_OPENAI_API=true'
-      - 'OPENAI_API_BASE_URLS=http://celex-facts-backend-oi_dspy:7777/v1'
       - 'OPENAI_API_KEYS=celex-local'
-      # These are PersistentConfig values: read from the environment on first
+      # All three are PersistentConfig values: read from the environment on first
       # boot, then owned by the config DB in the open-webui volume, so later
       # edits here are ignored. Uncomment to make the environment authoritative
       # on every boot -- note it does that for *all* PersistentConfig settings,
@@ -148,9 +150,19 @@ services:
     command:
       - bash
       - -c
-      - exec uvicorn oi_dspy:app --host 0.0.0.0 --port $${OI_DSPY_PORT:-7777} > >(tee -a /app/logs/backend-server.log) 2>&1
+      - >-
+        host="$${OI_DSPY_PUBLIC_HOST:-$$(python /app/host_ip.py /host_net)}";
+        export CHUNK_VIEW_BASE_URL="http://$${host:-localhost}:$${OI_DSPY_PUBLIC_PORT}";
+        echo "Chunk and document links use $$CHUNK_VIEW_BASE_URL";
+        exec uvicorn oi_dspy:app --host 0.0.0.0 --port $${OI_DSPY_PORT:-7777} > >(tee -a /app/logs/backend-server.log) 2>&1
     ports:
       - ${OI_DSPY_PORT-7777}:7777
+    # Supplies DEEPSEEK_API_KEY and opencorporates_api_token; .dockerignore keeps
+    # the file out of the image. `environment:` below wins over it, and must, for
+    # every value that is only right on the host (DATABASE_URL, CELEX_DOCS_DIR).
+    # Not for open-webui: that app would take DATABASE_URL as its own database.
+    env_file:
+      - ./config_main/.env
     environment:
       # Credentials come from the OS environment, same POSTGRES_* variables the
       # postgres_db service uses -- nothing secret is written in this file.
@@ -173,23 +185,25 @@ services:
       # deliberately to reach a database outside this compose project.
       - 'DATABASE_URL=${CELEX_DB_URL_OVERRIDE-postgresql+psycopg://${CELEX_DB_USER-celex_user}:${CELEX_DB_PASSWORD:?set CELEX_DB_PASSWORD in ./.env}@${CELEX_DB_HOST-postgres_db}:${CELEX_DB_PORT-5432}/${POSTGRES_DB-celex}}'
       # kb_sql login (celex_qa_ro: SELECT on facts and the graph views,
-      # read-only, 15 s timeout; #337). Set here, not taken from the baked
+      # read-only, 15 s timeout; #337). Set here, not taken from
       # config_main/.env, whose value points at localhost:5433 -- wrong inside
       # the container, the same trap as DATABASE_URL above.
       - 'QA_READONLY_DATABASE_URL=${CELEX_QA_RO_URL_OVERRIDE-postgresql+psycopg://celex_qa_ro:${CELEX_QA_RO_PASSWORD:?set CELEX_QA_RO_PASSWORD in ./.env}@${CELEX_DB_HOST-postgres_db}:${CELEX_DB_PORT-5432}/${POSTGRES_DB-celex}}'
+      # The mount point under volumes: below. config_main/.env holds the host
+      # path, and env_file beats the image's ENV.
+      - 'CELEX_DOCS_DIR=/celex_docs'
       # Ollama runs on the LAN, not in this compose project and not on the
       # docker host -- same address the open-webui service above points at.
       # UI_LLM_PROVIDER defaults to "ollama", so this is the endpoint the UI
       # planner uses; set UI_LLM_PROVIDER=deepseek to route to the cloud API
-      # instead (DEEPSEEK_API_KEY comes from the baked config_main/.env).
+      # instead (DEEPSEEK_API_KEY comes from env_file above).
       - 'OLLAMA_HOST=${OLLAMA_HOST-http://localhost:11434}'
       - 'UI_LLM_PROVIDER=${UI_LLM_PROVIDER-ollama}'
       # Whether the planners are told about the graph_search traversal tool
       # (multi-hop company -> case -> company adjacency over entity_edges) and
       # dispatch it. Named here rather than left to the settings.py default so
-      # it is a ./.env value plus a restart: config_main/.env is COPYed at build
-      # time, so toggling it there would cost a rebuild -- which defeats the
-      # point of a switch that exists to A/B the tool against live questions.
+      # it is a ./.env value plus a recreate, like the other switches here; this
+      # line wins over a value in config_main/.env.
       # Deliberately independent of GRAPH_QA_ENABLED (the flat relation views):
       # the views answer projection and counting, graph_search answers adjacency,
       # and each surface is worth measuring on its own.
@@ -203,8 +217,12 @@ services:
       # dspy) before load_dotenv runs, so a dotenv value arrives too late.
       - 'LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP-True}'
       # Chunk and document links handed to the browser, so this is the
-      # published host port -- not the in-network service name.
-      - 'CHUNK_VIEW_BASE_URL=http://localhost:${OI_DSPY_PORT-7777}'
+      # published host port -- not the in-network service name. The
+      # host part is the host's LAN address, looked up by `command:` at every
+      # start. Set OI_DSPY_PUBLIC_HOST in ./.env only to override it (reverse
+      # proxy, or Docker Desktop, where the lookup would find the VM's address).
+      - 'OI_DSPY_PUBLIC_HOST=${OI_DSPY_PUBLIC_HOST-}'
+      - 'OI_DSPY_PUBLIC_PORT=${OI_DSPY_PORT-7777}'
       # Container clock for log timestamps. The image runs UTC, so entries in
       # ./logs/backend-server/application.log read two hours behind the host's
       # own logs/application.log and look stale next to it. The slim image
@@ -292,6 +310,12 @@ services:
     volumes:
       # Source PDFs and mineru markdown for the /doc/{celex_id} viewer routes.
       - ${CELEX_DOCS_DIR:-${HOME}/a/celex_docs}:/celex_docs:ro
+      # The host's routing and address tables, for the address in the links
+      # (see `command:`). Two files only, not the host's /proc: that would show
+      # every host process to this unauthenticated service.
+      - /proc/1/net/route:/host_net/route:ro
+      - /proc/1/net/fib_trie:/host_net/fib_trie:ro
+      - ./src/ui/backend_server/host_ip.py:/app/host_ip.py:ro
       # Keeps the reranker weights across rebuilds: the ~2.3GB bge
       # cross-encoder under hub/, the FlashRank ONNX model under flashrank/.
       - hf_cache:/app/data/cache/huggingface
@@ -315,6 +339,54 @@ services:
     depends_on:
       - postgres_db
     restart: unless-stopped
+
+  # Ingestion: the batch.Main_* programs as a container that runs and exits.
+  # The profile keeps it out of `docker compose up`. Start it by name:
+  #     docker compose run --rm celex-facts-ingestion batch.Main_Main_Pipeline --dry-run
+  # linux/amd64 with an NVIDIA GPU and nvidia-container-toolkit only.
+  celex-facts-ingestion:
+    profiles: ["ingestion"]
+    build:
+      context: .
+      dockerfile: Dockerfile-celex-facts-ingestion
+    image: celex-facts-ingestion:local
+    # Host network: config_main/.env (mounted below) then works unchanged, with
+    # PostgreSQL on localhost:5433 and MinerU on 127.0.0.1:8000.
+    network_mode: host
+    # Host process ids: the "other batch running" check uses pgrep and would
+    # otherwise miss a batch started from .venv. The pipeline lock file also
+    # stores a process id.
+    pid: host
+    env_file:
+      - ./config_main/.env
+    environment:
+      # Same path inside and outside: the master file and the registry store
+      # absolute host paths to the PDFs and Markdown files.
+      - 'CELEX_DOCS_DIR=${CELEX_DOCS_DIR:-${HOME}/a/celex_docs}'
+      # Not only for logs: the planner reads naive database timestamps in this
+      # zone, so it must be the zone the earlier batches ran in.
+      - 'TZ=${TZ-Europe/Berlin}'
+    volumes:
+      - ${CELEX_DOCS_DIR:-${HOME}/a/celex_docs}:${CELEX_DOCS_DIR:-${HOME}/a/celex_docs}
+      # Supplies .env and the current FACT_EXTRACTOR.yaml, and keeps the changes
+      # the pipeline makes to master_doc_descriptors.json. Writable for that.
+      - ./config_main:/app/config_main
+      # final_commission_file_manifest.xlsx, which the planner reads; mounted at
+      # the default of settings.DOWNLOAD_FILE_MANIFEST_PATH.
+      - ${HOME}/a/ec_cjeu-main/output/final_manifest:/home/celex/a/ec_cjeu-main/output/final_manifest:ro
+      # The BGE weights the .venv runs already downloaded.
+      - ${HOME}/.cache/huggingface:/app/data/cache/huggingface
+      # Key for the DGX thermal gate.
+      - ${HOME}/.ssh:/home/celex/.ssh:ro
+      # Must exist and belong to uid 1000, otherwise docker creates it as root.
+      - ./logs/ingestion:/app/logs
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
 volumes:
   pg_data:

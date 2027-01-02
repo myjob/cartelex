@@ -98,6 +98,19 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(res.failure_reason, "not_a_pdf")
         self._assert_clean()
 
+    def test_html_target_accepts_html_only(self) -> None:
+        """An ``.html`` target takes HTML, but no PDF and no 202 check page."""
+        target = self.target.with_suffix(".html")
+        page = b"\n<!DOCTYPE HTML PUBLIC><html lang='EN'><body>x</body></html>"
+        cases = [(200, page, None), (200, b"%PDF-1.4 x", "not_html"), (202, page, "access_challenge")]
+        for status, body, reason in cases:
+            with self.subTest(status=status, reason=reason):
+                target.unlink(missing_ok=True)
+                result = _fetcher(lambda _, s=status, b=body: httpx.Response(s, content=b)).fetch(
+                    "d", "https://example.org/x", target)
+                self.assertEqual(result.failure_reason, reason)
+                self.assertEqual(target.exists(), reason is None)
+
     def test_empty_body_fails(self) -> None:
         """Test empty body fails."""
         f = _fetcher(lambda r: httpx.Response(200, content=b""))

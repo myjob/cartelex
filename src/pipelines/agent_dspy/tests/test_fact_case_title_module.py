@@ -86,6 +86,49 @@ class TestFactCaseTitleModule(unittest.TestCase):
         self.assertEqual(lineage.extraction_method, "case_title")
         self.mock_extract.assert_called_once_with(context=document)
 
+    def _extract(self, document, case_id, title):
+        """Run the module on a first page with a fixed LLM answer."""
+        self.mock_sql_store.select_fact4celex.return_value = []
+        self.mock_sql_store.select_first_page4celex.return_value = FirstPageVO(
+            chunk_id="c", doc_pos=0, document=document
+        )
+        self.mock_extract.return_value = MagicMock(
+            output=FactCaseTitleOutput(case_id=case_id, title=title)
+        )
+        return self.module.forward(self.params).output.items[0]["case_title"]
+
+    def test_values_missing_from_the_text_become_na(self):
+        """An invented or copied title or case number is not stored."""
+        text = "COMMISSION DECISION of 27 November 1996 (97/114/EC)"
+        self.assertEqual(self._extract(text, "97/114/EC", "Extra alloy"), ("97/114/EC", "NA"))
+        self.assertEqual(self._extract(text, "COMP/B-2/37.766", "NA"), ("NA", "NA"))
+
+    def test_every_number_of_the_case_id_must_be_in_the_text(self):
+        """A correct year does not carry an invented serial number."""
+        text = "Decision of 5 March 2008 on Public Power Corporation S.A."
+        self.assertEqual(
+            self._extract(text, "2008/179", "Public Power Corporation S.A."),
+            ("NA", "Public Power Corporation S.A."),
+        )
+
+    def test_layout_and_ocr_differences_are_accepted(self):
+        """Case, accents, dashes, line breaks and OCR letters do not matter."""
+        self.assertEqual(
+            self._extract("# CASE C0MP/39605-CRT Glass", "COMP/39605-CRT", "Glass"),
+            ("COMP/39605-CRT", "Glass"),
+        )
+        self.assertEqual(
+            self._extract("(Case IV/36.592 \u2013 C\u00c9G\u00c9TEL\n+ 4)", "IV/36.592", "Cegetel + 4"),
+            ("IV/36.592", "Cegetel + 4"),
+        )
+
+    def test_prompt_names_no_example_title(self):
+        """Examples in the prompt were copied into the facts as answers."""
+        prompt = str(FactCaseTitleOutput.model_json_schema())
+        for example in ("Extra alloy", "pay-TV", "35814", "37.766", "40023"):
+            self.assertNotIn(example, prompt)
+
+
 class TestFactCaseTitleModuleIntegration(unittest.TestCase):
     def setUp(self):
         from config.llm_thinking import thinking_kwargs
@@ -94,13 +137,13 @@ class TestFactCaseTitleModuleIntegration(unittest.TestCase):
         
         model_name = f"openai/{settings.LLM_MODEL_ID}"
         lm = dspy.LM(
-            model_name,
+            model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=True,
             **thinking_kwargs(model_name),
         )
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
         self.toolkit = CelexDatabaseToolkit()
         self.module = FactCaseTitleModule(sql_store=self.toolkit.fact_repo)
 

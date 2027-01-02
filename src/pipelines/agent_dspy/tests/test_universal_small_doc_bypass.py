@@ -123,6 +123,27 @@ class TestSmallDocBypass(unittest.TestCase):
         module.chunk_repo.select_chunks_for_sections.assert_not_called()
         self.assertEqual(pred.output.source, "hybrid")
 
+    def _hybrid_context(self, required: list[SimpleNamespace] | None) -> str:
+        """Return the context of a scoped search that finds doc_pos 3 and 7."""
+        module, searcher = self._build_module(total_tokens=10)
+        searcher.search.return_value = [
+            SimpleNamespace(doc_pos=7, chunk="seven"), SimpleNamespace(doc_pos=3, chunk="three")]
+        module(params=_params(section_scope=["operative"]), required_chunks=required)
+        return module.extract.call_args.kwargs["context"]
+
+    def test_missing_required_chunks_lead_the_context(self) -> None:
+        """A required chunk the search dropped is added once, before the ranked ones."""
+        context = self._hybrid_context([
+            SimpleNamespace(doc_pos=3, chunk="three"), SimpleNamespace(doc_pos=5, chunk="five")])
+        self.assertEqual(
+            context, "[doc_pos: 5]\nfive\n---\n[doc_pos: 7]\nseven\n---\n[doc_pos: 3]\nthree")
+
+    def test_context_is_unchanged_when_required_chunks_were_found(self) -> None:
+        """Nothing missing: the prompt is the same as without required chunks."""
+        self.assertEqual(
+            self._hybrid_context([SimpleNamespace(doc_pos=3, chunk="three")]),
+            self._hybrid_context(None))
+
     def test_section_scoped_fact_never_bypasses(self) -> None:
         """A section-scoped fact keeps hybrid retrieval even for a small doc."""
         module, searcher = self._build_module(

@@ -52,6 +52,8 @@ class _FakeStore:
 class FinesModuleTest(unittest.TestCase):
     """No-fine rows come from evidence; extraction results pass through."""
 
+    _ARTICLE = [SimpleNamespace(doc_pos=585, chunk="# Article 2 the following fines are imposed")]
+
     def _module(self, infringement: str | None, extracted: list[dict], wording: list[str]) -> FinesModule:
         """Build the module around a stub extractor and a fake regex repo.
 
@@ -65,6 +67,7 @@ class FinesModuleTest(unittest.TestCase):
         """
         repo = MagicMock()
         repo.select_regex_matches.return_value = wording
+        repo.select_anchored_chunks.return_value = self._ARTICLE
         extractor = MagicMock(return_value=dspy.Prediction(
             output=FactOutput(items=extracted, source="hybrid_verified")
         ))
@@ -131,6 +134,27 @@ class FinesModuleTest(unittest.TestCase):
 
         self.assertEqual(out.items, rows)
         module.chunk_repo.select_regex_matches.assert_not_called()
+
+    def test_article_with_the_fines_is_required_in_the_context(self):
+        """The search may drop the operative article; the extraction must get it
+        on both paths (38344_5856_3 stored percentages instead of amounts)."""
+        rows = [{"company": "X SA", "amount": "EUR 1 000"}]
+        for infringement in ("True", "False"):
+            with self.subTest(infringement=infringement):
+                module = self._module(infringement, rows, ["following fines"])
+
+                module(params=_params())
+
+                self.assertEqual(
+                    module.extractor.call_args.kwargs["required_chunks"], self._ARTICLE
+                )
+                module.chunk_repo.select_anchored_chunks.assert_called_once_with(
+                    _CELEX,
+                    section_types=["operative"],
+                    anchor_regex=settings.FINE_ARTICLE_REGEX,
+                    follow_regex=settings.FINE_AMOUNT_REGEX,
+                    window=settings.FINE_ARTICLE_WINDOW,
+                )
 
     def test_na_infringement_runs_extraction(self):
         """An NA infringement value never short-circuits the extraction."""

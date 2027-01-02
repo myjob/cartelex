@@ -1,5 +1,5 @@
 # epics
-#report_route
+done #report_route
 #vLLM
 #finetune
 #golden_set 
@@ -10,7 +10,7 @@
 #ui
 #claw_send_concert_emails
 #rclone_GDrive
-
+#Mineru rerun & table consideration in chunker
 # features
 - [ ]  **vLLM on an NVIDIA DGX Spark**
 - [ ] **6. Fine-tune a smaller model (moderate effort, accuracy can be equal or better).** Now to your actual question. You're in an unusually good position for distillation. Your pipeline has already produced facts across ~740 documents, and those facts passed a hard verification gate. That's a large training set of verified (chunk, output) pairs, far more than the ~50 examples MIPROv2 works from. A LoRA fine-tune of a Qwen3-4B or 8B on those pairs gives you  A model that knows your schema and taxonomy without few-shot demos, so prompts drop from ~1.5K to ~500 tokens.

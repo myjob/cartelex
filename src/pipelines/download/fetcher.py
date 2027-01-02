@@ -1,7 +1,8 @@
-"""Validated HTTP(S) PDF fetcher.
+"""Validated HTTP(S) fetcher for PDF and HTML documents.
 
 Streams a URL into a temp file next to the target, hashes it on the fly,
-verifies the ``%PDF-`` magic and atomically moves it into place. Failures
+verifies the content (``%PDF-`` magic, or HTML markup when the target is an
+``.html`` file) and atomically moves it into place. Failures
 are returned as ``FetchResult(outcome=failed)`` with a machine-readable
 reason; nothing is ever left at the target path on failure.
 """
@@ -31,6 +32,10 @@ from pipelines.download.models import FetchResult, Outcome
 logger = logging.getLogger(__name__)
 
 PDF_MAGIC = b"%PDF-"
+HTML_SUFFIX = ".html"
+_HTML_MARKERS = (b"<!doctype html", b"<html")
+# Bytes inspected to recognise a document; an XML prolog may precede <html>.
+CONTENT_PROBE_BYTES = 1024
 _HTTPS = "https"
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _RETRY_STATUSES = frozenset({429})
@@ -40,6 +45,21 @@ HTTP_NOT_FOUND = 404
 _NOT_FOUND_PROBE_BYTES = 4096
 
 Router = Callable[[str], CellarRequest | None]
+
+
+def is_expected_content(head: bytes, target: Path) -> bool:
+    """Tell whether a file's first bytes fit the format its name promises.
+
+    Args:
+        head: Up to ``CONTENT_PROBE_BYTES`` leading bytes.
+        target: Stored path; ``.html`` expects HTML, everything else a PDF.
+
+    Returns:
+        True for the PDF magic, or for HTML markup in an ``.html`` file.
+    """
+    if target.suffix.lower() == HTML_SUFFIX:
+        return any(marker in head.lower() for marker in _HTML_MARKERS)
+    return head.startswith(PDF_MAGIC)
 
 
 class _AttemptError(Exception):
@@ -103,7 +123,7 @@ def make_client() -> httpx.Client:
 
 
 class HttpDocumentFetcher:
-    """Downloads one PDF with validation and bounded retries."""
+    """Downloads one document with validation and bounded retries."""
 
     def __init__(
         self,
@@ -132,7 +152,7 @@ class HttpDocumentFetcher:
         self._route = route
 
     def fetch(self, document_id: str, url: str, target: Path) -> FetchResult:
-        """Download ``url`` to ``target`` if it is a real PDF.
+        """Download ``url`` to ``target`` if it is a real PDF (or HTML for ``.html``).
 
         Args:
             document_id: Document id recorded in the result.
@@ -267,7 +287,7 @@ class HttpDocumentFetcher:
         tmp = Path(tmp_name)
         try:
             with os.fdopen(fd, "wb") as handle:
-                result = self._stream(url, handle, headers, routed)
+                result = self._stream(url, handle, headers, routed, target)
             os.replace(tmp, target)
             return result
         except httpx.TimeoutException as exc:
@@ -288,7 +308,8 @@ class HttpDocumentFetcher:
             tmp.unlink(missing_ok=True)
 
     def _stream(
-        self, url: str, handle: BinaryIO, headers: dict[str, str], routed: bool
+        self, url: str, handle: BinaryIO, headers: dict[str, str], routed: bool,
+        target: Path,
     ) -> tuple[str, int, str | None, int, str]:
         """Stream the response body into ``handle`` and validate it.
 
@@ -297,6 +318,7 @@ class HttpDocumentFetcher:
             handle: Open binary file receiving the body.
             headers: Extra request headers.
             routed: True when ``url`` came from the router (Cellar).
+            target: Final path; its suffix decides the expected format.
 
         Returns:
             Tuple of sha256, size, content type, HTTP status and final URL.
@@ -305,8 +327,9 @@ class HttpDocumentFetcher:
             _Retryable: On 429 or 5xx.
             _Rejected: On other non-2xx (a routed 404 saying the requested
                 language/format is absent is ``not_available_in_language``),
-                a 202 without a PDF (``access_challenge``), an empty body or
-                missing PDF magic.
+                a 202 without a PDF (``access_challenge``; always for HTML,
+                where the check page itself is HTML), an empty body or
+                unexpected content (``not_a_pdf``, ``not_html``).
         """
         digest = hashlib.sha256()
         size = 0
@@ -327,17 +350,19 @@ class HttpDocumentFetcher:
             if not response.is_success:
                 raise _Rejected(f"http_{status}", status, ctype)
             for chunk in response.iter_bytes():
-                if len(head) < len(PDF_MAGIC):
-                    head = (head + chunk)[: len(PDF_MAGIC)]
+                if len(head) < CONTENT_PROBE_BYTES:
+                    head = (head + chunk)[:CONTENT_PROBE_BYTES]
                 digest.update(chunk)
                 size += len(chunk)
                 handle.write(chunk)
-        if head != PDF_MAGIC and status == HTTP_ACCEPTED:
+        is_html = target.suffix.lower() == HTML_SUFFIX
+        expected = is_expected_content(head, target)
+        if status == HTTP_ACCEPTED and (is_html or not expected):
             # 202 Accepted without a PDF is a bot check (EUR-Lex answers an
             # empty text/html body), not a broken file: say so, never retry.
             raise _Rejected("access_challenge", status, ctype)
         if size == 0:
             raise _Rejected("empty_body", status, ctype)
-        if head != PDF_MAGIC:
-            raise _Rejected("not_a_pdf", status, ctype)
+        if not expected:
+            raise _Rejected("not_html" if is_html else "not_a_pdf", status, ctype)
         return digest.hexdigest(), size, ctype, status, str(response.url)

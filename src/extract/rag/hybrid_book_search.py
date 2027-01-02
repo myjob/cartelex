@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from langchain_core.embeddings import Embeddings
+from pipelines.utils.rag_types import Embeddings
 
 from extract.rag.models.chunk_vo import BookChapterVo, ChunkVo
 from extract.rag.ranker.ranker_factory import RankerProtocol
@@ -91,7 +91,7 @@ class HybridBookSearch:
     ``QueryEmbeddingRepository``.
 
     Args:
-        embeddings: LangChain-compatible embedding provider for query vectors.
+        embeddings: Embedding provider for query vectors.
         db_url: PostgreSQL connection string (forwarded to repositories).
         ranker: Optional reranker. When provided the merged keyword + vector
             hits are reranked and the top-1 is selected. When ``None`` the

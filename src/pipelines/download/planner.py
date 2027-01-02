@@ -21,6 +21,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from pipelines.download.descriptor_store import MasterDescriptorStore
+from pipelines.download.fetcher import HTML_SUFFIX
 from pipelines.download.identifiers import (
     DEC_PREFIX,
     UnsafeIdentifier,
@@ -48,7 +49,12 @@ from pipelines.download.outcome_recorder import (
     claimed_result,
     failed_result,
 )
-from pipelines.download.selector import LANGUAGE_NA, CandidateSelector, Selection
+from pipelines.download.selector import (
+    HTML_FORMAT,
+    LANGUAGE_NA,
+    CandidateSelector,
+    Selection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +244,9 @@ class DecisionPlanner:
 
         A candidate URL equal to the entry's ``url_pdf`` (``pdf_url_key``)
         becomes the only selected one (the master holds exactly that file),
-        with a review reason. No language is guessed.
+        with a review reason. No language is guessed. An HTML fallback is
+        dropped when the master entry already holds a PDF: the loader merely
+        does not list it, and the HTML must not take over the PDF's row.
 
         Args:
             decision: Decision with its final id (review reason appended).
@@ -247,9 +255,16 @@ class DecisionPlanner:
         Returns:
             The resolved selection, or the input when nothing applies.
         """
+        key = decision.decision_id
+        if any(c.file_format.lower() == HTML_FORMAT for c in selection.selected):
+            stored = self._store.local_file_pdf(key)
+            if stored is None or Path(stored).suffix.lower() == HTML_SUFFIX:
+                return selection
+            return Selection(status=SelectionStatus.NO_PDF_SOURCE,
+                             not_selected=[*selection.selected, *selection.not_selected],
+                             language_init=LANGUAGE_NA)
         if selection.status is not SelectionStatus.UNDECIDED:
             return selection
-        key = decision.decision_id
         stored_url = self._store.url_pdf(key) if self._store.has_key(key) else None
         if stored_url is None:
             return selection
@@ -294,7 +309,8 @@ class DecisionPlanner:
         stored = self._store.local_file_pdf(key) if to_master else None
         if stored is None:
             return target_path(self._docs_dir, key, candidate.document_id,
-                               selected=to_master), to_master, to_master
+                               selected=to_master,
+                               file_format=candidate.file_format), to_master, to_master
         stored_lang = self._store.language_init(key)
         stored_url = self._store.url_pdf(key)
         same_url = (stored_url is not None
@@ -306,7 +322,8 @@ class DecisionPlanner:
             f"master entry {key} holds {stored_lang.lower()} file; selected "
             f"{candidate.language.lower()} staged in candidates")
         return target_path(self._docs_dir, key, candidate.document_id,
-                           selected=False), False, False
+                           selected=False,
+                           file_format=candidate.file_format), False, False
 
     def _rederive(
         self, decision: DecisionRequest

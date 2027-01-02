@@ -35,7 +35,12 @@ from pydantic import BaseModel, Field, field_validator
 from config.settings import settings
 from pipelines.rag.pgvector.session import make_engine
 from reporting import report_eddy_celex_facts as eddy
-from reporting.niki_column_dictionary import CLEAN_DOCS, build_column_dictionary
+from reporting.niki_column_dictionary import (
+    CLEAN_DOCS,
+    CONDUCT_FLAG_COLUMNS,
+    HUMAN_ALIASES,
+    build_column_dictionary,
+)
 from reporting.utils.fine_amounts import summarise_fines
 
 log = logging.getLogger(__name__)
@@ -51,7 +56,8 @@ SEPARATOR = "; "
 HUMAN_COLUMNS: tuple[str, ...] = (
     "Party_Names_AG", "party_names_EC", "Number_of_Parties_AG", "number_parties_EC", "nace_code",
     "nace", "Points", "Parties_AG", "title_EC", "Treaty", "Article", "legal_basis_EC",
-    "Nature of Conduct", "Sub_Classification_AG", "OECD_Sector_AG", "ManufacturingSub_AG",
+    "Nature of Conduct", *CONDUCT_FLAG_COLUMNS,
+    "Sub_Classification_AG", "OECD_Sector_AG", "ManufacturingSub_AG",
     "inv_year", "inv_month", "inv_day", "dec_year", "dec_month", "dec_day", "Minimum Fine",
     "Maximum Fine", "Fines", "Responsible Commissioner", "Responsible Director General",
     "Leniency", "Indicator_Decision", "Formal Decision", "Indicator_Remedies_AG", "Remedies_AG",
@@ -309,7 +315,8 @@ def assemble_sheet(extended: pl.DataFrame, clean: pl.DataFrame, human: pl.DataFr
     """
     clean_names, originals = clean.columns[1:], human.columns[1:]
     taken = {c.casefold() for c in (*extended.columns, *clean_names)}
-    names = {c: f"{c}{HUMAN_SUFFIX}" if c.casefold() in taken else c for c in originals}
+    wanted = {c: HUMAN_ALIASES.get(c, c) for c in originals}
+    names = {c: f"{name}{HUMAN_SUFFIX}" if name.casefold() in taken else name for c, name in wanted.items()}
     headers = [*extended.columns[:n_base], *clean_names, *names.values(), *extended.columns[n_base:]]
     counts = Counter(h.casefold() for h in headers)
     if clashes := [h for h in headers if counts[h.casefold()] > 1]:

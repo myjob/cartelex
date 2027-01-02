@@ -12,7 +12,7 @@ from polars.testing import assert_frame_equal
 
 from reporting import report_eddy_celex_facts as eddy
 from reporting import report_niki_celex_facts as niki
-from reporting.niki_column_dictionary import CLEAN_DOCS
+from reporting.niki_column_dictionary import CLEAN_DOCS, human_doc
 from reporting.tests.test_report_eddy_celex_facts import _decisions, _facts, _lineage, _manifest
 
 
@@ -74,6 +74,14 @@ class TestHumanSheet(unittest.TestCase):
         self.assertEqual(out["nace_code"].to_list(), ["01.10", "10.10"])
         self.assertEqual(out["Sub_Classification_AG"].to_list(), ["4.1", "4.2 !!!"])
 
+    def test_conduct_flags_are_independent_numbers(self) -> None:
+        """A decision can carry several natures of conduct; an unfilled flag stays blank."""
+        out = self._read(_human(["A", "B"], Horizontal=["1", None], Dominance=["1", None],
+                                Member_State_AG=["0", "1"]))
+        self.assertEqual(out["Horizontal"].to_list(), [1, None])
+        self.assertEqual(out["Dominance"].to_list(), [1, None])
+        self.assertEqual(out["Member_State_AG"].to_list(), [0, 1])
+
     def test_repeated_id_uses_first_row(self) -> None:
         """A repeated celex never multiplies report rows."""
         with self.assertLogs(niki.log, "WARNING"):
@@ -98,6 +106,18 @@ class TestAssembleSheet(unittest.TestCase):
         self.assertEqual(sheet.columns, ["decision_id", "max_fine", "Fines_sheet", "fines"])
         self.assertEqual(sheet["Fines_sheet"].to_list(), [7, None, 7])
         self.assertEqual(names, {"Fines_sheet": "Fines"})
+
+    def test_member_flag_is_reported_as_member(self) -> None:
+        """Member_State_AG gets the short header, and its description names the sheet column."""
+        sheet, names = niki.assemble_sheet(
+            pl.DataFrame({"decision_id": ["D1"]}),
+            pl.DataFrame({"decision_id": ["D1"], "max_fine": [5.0]}),
+            pl.DataFrame({"decision_id": ["D1"], "Member_State_AG": [1]}), n_base=1)
+        self.assertEqual(sheet["Member"].to_list(), [1])
+        self.assertEqual(names, {"Member": "Member_State_AG"})
+        doc = human_doc("Member_State_AG", "Member")
+        self.assertIn("Member_State_AG", doc.source)
+        self.assertNotIn("differ only in case", doc.function)
 
     def test_other_clash_raises(self) -> None:
         """A clash between manifest and clean columns stops the run."""
@@ -158,6 +178,9 @@ class TestBuildReport(unittest.TestCase):
             assert_frame_equal(new[name], frame)
         self.assertEqual(sorted(dictionary["column"]), sorted(main.columns))
         self.assertEqual(dictionary["source"].null_count() + dictionary["function"].null_count(), 0)
+        start = main.columns.index("Nature of Conduct")
+        self.assertEqual(main.columns[start + 1:start + 8], [
+            "Horizontal", "Vertical", "Licensing", "JV", "Dominance", "Member", "Procedural"])
         hit = main.filter(pl.col("decision_id") == self.decision_id)
         self.assertEqual(hit["sum_fines_all_rows"][0], 9000)
 

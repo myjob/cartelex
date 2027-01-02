@@ -485,7 +485,7 @@ class QAPlannerModule(dspy.Module):
     def __init__(self, kb_schema: str = KB_SCHEMA_DESCRIPTION) -> None:
         super().__init__()
         self.kb_schema = kb_schema
-        self.plan = dspy.ChainOfThought(QAPlannerSignature)
+        self.plan = dspy.ChainOfThought(QAPlannerSignature, rationale_field_type=str)
 
     def forward(self, question: str) -> dspy.Prediction:
         prediction = self.plan(question=question, kb_schema=self.kb_schema)
@@ -1017,7 +1017,7 @@ class QASynthesizerModule(dspy.Module):
 
     def __init__(self) -> None:
         super().__init__()
-        self.synthesize = dspy.ChainOfThought(QASynthesizerSignature)
+        self.synthesize = dspy.ChainOfThought(QASynthesizerSignature, rationale_field_type=str)
 
     def forward(self, question: str, evidence: str) -> dspy.Prediction:
         prediction = self.synthesize(question=question, evidence=evidence)

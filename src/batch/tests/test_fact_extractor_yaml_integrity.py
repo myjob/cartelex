@@ -18,6 +18,7 @@ import unittest
 
 from config.settings import settings
 from pipelines.agent_dspy.fact_extractor_param import load_structs
+from pipelines.rule_engine.condition_checker import ConditionValidator
 
 # Predecessors that are known to be dangling and are tracked in ISSUES.md rather
 # than fixed here.  The ``products`` family (predecessor of the NACE / OECD
@@ -142,6 +143,27 @@ class TestFactExtractorYamlIntegrity(unittest.TestCase):
             if order.index(fact) > order.index("case_summary")
         ]
         self.assertEqual(late, [], f"case_summary runs before {late}")
+
+    def test_manufacturing_sub_sector_runs_only_for_manufacturing(self):
+        """The sub-sector refines OECD_sector and is gated on its value."""
+        by_name = {s["target_fact_name"]: s for s in self.catalog}
+        fact = by_name["OECD_sub_sector_manufacturing"]
+        self.assertEqual(_predecessors(fact), ["OECD_sector", "products"])
+        self.assertEqual(fact["pipeline"], "fact_context")
+
+        validator = ConditionValidator()
+        for sector, expected in (
+            ("manufacturing", True),
+            ("Manufacturing", True),
+            ("transport", False),
+            ("NA", False),
+        ):
+            with self.subTest(sector=sector):
+                self.assertIs(
+                    validator.evaluate(fact["condition"], {"OECD_sector": sector}),
+                    expected,
+                )
+        self.assertFalse(validator.evaluate(fact["condition"], {}))
 
     def test_master_company_facts_are_defined(self):
         """The July 2026 master company set is the authoritative catalog."""

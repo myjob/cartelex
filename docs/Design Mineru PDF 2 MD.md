@@ -120,6 +120,18 @@ Live queue 2026-10-31 (flash dry run): 1104 rows, 363 to convert, 741 `skipped_e
 
 **Metrics** (`ResultMetrics`): `md_chars`; `image_count` = images in the ZIP (not the shared folder); `pdf_pages` = `len(pages)`; `table_count` / `formula_count` = blocks with `type == "table"` / `"equation"` (display equations; `equation_inline` not counted). A count that cannot be derived is NULL.
 
+**Tables.** Tables are part of the Markdown, inline at their position in the text and as text, not as image links. MinerU chooses the format: pipe tables for simple grids, HTML `<table>` where cells are merged (`rowspan` / `colspan`). Measured 2026-12-31 on the 360 conversions with a `_middle.json`:
+
+| Check | Result |
+| :--- | :--- |
+| `table` blocks in the JSON | 1,709, in 151 documents |
+| all cell text found in the Markdown | 1,693 |
+| some cells not matched by the check | 13 (the one opened was a false alarm of the check; the others were not reviewed) |
+| no cell text at all | 3 |
+| tables in the Markdown | about 1,350 pipe, 295 HTML |
+
+The Markdown holds about 60 fewer tables than the JSON, probably because MinerU joins tables that continue across pages; `table_count` can therefore exceed the number of tables visible in the Markdown. `<stem>_middle.json` keeps the HTML, page and position of every table. Language detection skips table blocks (section 7); for chunking see section 14.
+
 **Deadlines.** A file's timeout (`MINERU_FILE_TIMEOUT_SECONDS`) starts at the first poll that sees it `running`, so queue wait behind the other files of its task does not count. Files that never start are capped at `MINERU_FILES_PER_TASK * MINERU_FILE_TIMEOUT_SECONDS` after the task's polling began. A file past its deadline is audited `timeout`; the task is cancelled once, after its other files are terminal. A file that completes in the same poll as its deadline is converted.
 
 **Errors.**
@@ -298,7 +310,8 @@ Tests: `.venv/bin/python -m unittest discover -s src/pipelines/convert/tests -t 
 
 Open items are tracked at the top of `ISSUES.md`.
 
-- `table_count` / `formula_count` use the block types `table` / `equation` from the MinerU docs, not yet seen in a live result; `_count_blocks` counts matching dicts at any depth, so nested same-type children would double count. Verify on a PDF with tables.
+- Chunk ingestion (`TokenTargetMarkdownSplitter`, 500 tokens) has no table handling: 554 of 1,642 tables, in 89 documents, are cut across chunks, and the later chunks lose the header row (measured 2026-12-31).
+- `_count_blocks` counts `table` / `equation` dicts at any depth. Both types are confirmed in live results (1,709 and 72 blocks, none nested in its own type), so nothing is double counted today.
 - Force reruns leave orphan images in the shared `images/` folder (never deleted by design).
 - A SIGKILL or power loss mid-placement leaves a `.tmp-<uuid>` directory (old files inside `aside/`); nothing sweeps it.
 - Ctrl-C during the upload loop does not cancel the server task (only during polling).

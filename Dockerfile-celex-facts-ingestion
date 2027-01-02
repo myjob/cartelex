@@ -1,0 +1,61 @@
+# syntax=docker/dockerfile:1
+# celex-facts ingestion: the batch.Main_* command line programs.
+# linux/amd64 only: the TreeTagger binaries inside py_heideltime are x86-64.
+#
+#     docker compose build celex-facts-ingestion
+#     docker compose run --rm celex-facts-ingestion batch.Main_Main_Pipeline --dry-run
+#
+# The mounts and host settings it needs are on the service in docker-compose.yml.
+FROM python:3.12-slim-bookworm
+
+# GPU lock by default: Main_Main_Pipeline checks the GPU with nvidia-smi before
+# the fact steps. requirements-cpu.txt works for single batch.Main_* programs.
+ARG REQUIREMENTS_FILE=requirements.txt
+# Must own the mounted document folder on the host.
+ARG APP_UID=1000
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+
+# default-jre-headless, perl : HeidelTime and its TreeTagger scripts
+# libpango*, libharfbuzz*, fonts : weasyprint (case summary PDFs)
+# openssh-client             : DGX thermal gate
+# procps                     : pgrep, "is another batch running" check
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    ca-certificates \
+    default-jre-headless \
+    fonts-dejavu-core \
+    libharfbuzz-subset0 \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    openssh-client \
+    perl \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --uid ${APP_UID} celex
+
+# chown in the same layer: HeidelTime writes config.props and temporary files
+# into its own package folder.
+COPY ${REQUIREMENTS_FILE} ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    chown -R celex:celex /usr/local/lib/python3.12/site-packages/py_heideltime
+
+COPY src ./src
+COPY --chown=celex:celex config_main ./config_main
+
+ENV PYTHONPATH=/app/src \
+    HF_HOME=/app/data/cache/huggingface \
+    RERANKER_CACHE_DIR=/app/data/cache/huggingface \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
+
+RUN mkdir -p /app/data/cache/huggingface /app/logs && \
+    chown -R celex:celex /app/data /app/logs
+USER celex
+
+ENTRYPOINT ["python", "-m"]
+CMD ["batch.Main_Main_Pipeline", "--dry-run"]

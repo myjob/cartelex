@@ -6,6 +6,9 @@ that completes is finished immediately: result placed, language decided,
 registry and master JSON updated, audit row written. One task is in flight at
 a time. A file's deadline runs from the first poll that sees it ``running``;
 while it is still queued, a task-level queue-wait cap applies instead.
+
+HTML files (decisions without a PDF) never reach the server: they are converted
+in-process before the first task, with the same bookkeeping.
 """
 
 import hashlib
@@ -21,7 +24,12 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field
 
-from pipelines.convert.language import decide_language, detect_markdown_language
+from pipelines.convert.html_markdown import HTML_PARSER_NAME, html_to_markdown
+from pipelines.convert.language import (
+    LanguageDecision,
+    decide_language,
+    detect_markdown_language,
+)
 from pipelines.convert.mineru_client import (
     MineruRequestError,
     MineruTaskClient,
@@ -37,7 +45,7 @@ from pipelines.convert.models import (
 from pipelines.convert.progress import ProgressTracker, format_duration
 from pipelines.convert.result_unpacker import ResultInvalid, place_result
 from pipelines.download.descriptor_store import MasterDescriptorStore
-from pipelines.download.local_pdf import is_valid_pdf, markdown_path_for
+from pipelines.download.local_pdf import is_valid_document, markdown_path_for
 from pipelines.rag.pgvector.conversion_repository import ConversionRepository
 
 logger = logging.getLogger(__name__)
@@ -226,9 +234,13 @@ class ConversionOrchestrator:
                 for item in queued:
                     logger.info("Would convert %s (%s)", item.document_id, item.local_file_pdf)
                 return self._summary(aborted)
+            for item in queued:
+                if item.is_html:
+                    self._convert_html(item)
+            pdfs = [item for item in queued if not item.is_html]
             try:
-                for start in range(0, len(queued), self._files_per_task):
-                    self._process_task(queued[start:start + self._files_per_task])
+                for start in range(0, len(pdfs), self._files_per_task):
+                    self._process_task(pdfs[start:start + self._files_per_task])
             except _Abort:
                 aborted = True
                 logger.error("Run aborted after %d consecutive connection errors",
@@ -277,7 +289,7 @@ class ConversionOrchestrator:
             elif mode is ConversionMode.LAZY and _non_empty(Path(item.local_file_md)):
                 self._counts[ConversionOutcome.SKIPPED_EXISTS.value] += 1
                 self._reconcile_master(item, dry_run)
-            elif not is_valid_pdf(Path(item.local_file_pdf)):
+            elif not is_valid_document(Path(item.local_file_pdf)):
                 decided.append((item, ConversionOutcome.PDF_MISSING, _REASON_PDF_MISSING))
             else:
                 queued.append(item)
@@ -536,17 +548,7 @@ class ConversionOrchestrator:
         target = Path(item.local_file_md or "")
         zip_bytes = self._client.download_result(mfile.result_url or "")
         metrics = place_result(zip_bytes, target)
-        detected, confidence = detect_markdown_language(
-            target.read_text(encoding="utf-8"), item.document_id)
-        decision = decide_language(detected, confidence, item.language)
-        if decision.registry_value is not None:
-            self._repository.set_language(item.document_id, decision.registry_value)
-        if (item.is_source and not item.translated
-                and self._master.markdown_entry(item.decision_id)[0] == item.local_file_pdf):
-            self._master.set_markdown(
-                item.decision_id, item.local_file_md or "",
-                decision.detected.lower() if decision.detected else None)
-            self._master.flush()
+        decision = self._record_markdown(item, target.read_text(encoding="utf-8"))
         parse = mfile.parse
         tier = parse.tier if parse else self._tier
         audit = self._job_audit(
@@ -562,6 +564,61 @@ class ConversionOrchestrator:
         pages = metrics.pdf_pages if metrics.pdf_pages is not None else "?"
         wall = format_duration(self._clock() - job.submitted_at, precise=True)
         self._write(item, audit, f"{tier}, {pages} pages, {wall}")
+
+
+    def _record_markdown(self, item: ConversionItem, markdown: str) -> LanguageDecision:
+        """Decide the language of a placed Markdown; update registry and master.
+
+        Args:
+            item: The converted item.
+            markdown: Content of its Markdown file.
+
+        Returns:
+            The language decision, for the audit row.
+        """
+        detected, confidence = detect_markdown_language(markdown, item.document_id)
+        decision = decide_language(detected, confidence, item.language)
+        if decision.registry_value is not None:
+            self._repository.set_language(item.document_id, decision.registry_value)
+        if (item.is_source and not item.translated
+                and self._master.markdown_entry(item.decision_id)[0] == item.local_file_pdf):
+            self._master.set_markdown(
+                item.decision_id, item.local_file_md or "",
+                decision.detected.lower() if decision.detected else None)
+            self._master.flush()
+        return decision
+
+    def _convert_html(self, item: ConversionItem) -> None:
+        """Convert one HTML file in-process; a failure is audited, never raised."""
+        started = self._clock()
+        try:
+            data = Path(item.local_file_pdf).read_bytes()
+            result = html_to_markdown(data)
+            target = Path(item.local_file_md or "")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(f".{target.name}.part")
+            partial.write_text(result.text, encoding="utf-8")
+            partial.replace(target)
+            decision = self._record_markdown(item, result.text)
+        except Exception as exc:  # noqa: BLE001 - one file must not stop the run
+            logger.exception("HTML conversion of %s failed", item.document_id)
+            reason = (_REASON_RESULT_INVALID if isinstance(exc, ValueError)
+                      else _REASON_UNEXPECTED_FMT.format(error=exc))
+            self._fail_unsubmitted(item, reason, str(exc))
+            return
+        if result.omitted_tables:
+            logger.warning("%s: %d table(s) are missing in the HTML source",
+                           item.document_id, result.omitted_tables)
+        audit = self._audit(
+            item, ConversionOutcome.CONVERTED,
+            parser_version=HTML_PARSER_NAME,
+            wall_duration_ms=int((self._clock() - started) * _MS_PER_SECOND),
+            pdf_size_bytes=len(data), pdf_sha256=hashlib.sha256(data).hexdigest(),
+            md_chars=len(result.text), table_count=result.table_count,
+            language_detected=decision.detected, language_confidence=decision.confidence,
+            language_action=decision.action,
+        ).model_copy(update={"mineru_api_url": None})
+        self._write(item, audit, HTML_PARSER_NAME)
 
 
 def _non_empty(path: Path) -> bool:

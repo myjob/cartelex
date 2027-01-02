@@ -51,13 +51,13 @@ class TestFactDetailRetrieverIntegration(unittest.TestCase):
         model_name = f"openai/{settings.LLM_MODEL_ID}"
         dspy.configure(
             lm=dspy.LM(
-                model_name,
+                model_name, engine="litellm", model_type="chat",
                 api_base=f"{settings.OLLAMA_HOST}/v1",
                 api_key="ollama",
                 cache=False,
                 timeout=settings.OLLAMA_TIMEOUT,
                 **thinking_kwargs(model_name),
-            )
+            ), adapter=dspy.ChatAdapter()
         )
 
         cls.fact_repo = FactRepository()

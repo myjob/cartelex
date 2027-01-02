@@ -1,4 +1,4 @@
-"""On-disk checks of already stored PDFs ("already exists" rule).
+"""On-disk checks of already stored documents ("already exists" rule).
 
 Mechanical helpers of the orchestrator: a file counts as a valid stored PDF
 when it exists, is non-empty and starts with the ``%PDF-`` magic; an
@@ -9,8 +9,14 @@ import hashlib
 import time
 from pathlib import Path
 
-from pipelines.download.fetcher import PDF_MAGIC
+from pipelines.download.fetcher import (
+    CONTENT_PROBE_BYTES,
+    HTML_SUFFIX,
+    PDF_MAGIC,
+    is_expected_content,
+)
 from pipelines.download.models import FetchResult, Outcome
+from pipelines.download.selector import HTML_FORMAT, PDF_FORMAT
 
 _HASH_CHUNK = 1 << 20
 CANDIDATES_DIR = "candidates"
@@ -21,7 +27,8 @@ MD_SUFFIX = ".md"
 
 
 def target_path(
-    docs_dir: Path, decision_id: str, document_id: str, *, selected: bool
+    docs_dir: Path, decision_id: str, document_id: str, *, selected: bool,
+    file_format: str = PDF_FORMAT,
 ) -> Path:
     """Compute the storage path of a document (design "File layout").
 
@@ -30,22 +37,24 @@ def target_path(
         decision_id: Final decision id (folder name).
         document_id: Final document id (stem for undecided candidates).
         selected: True for the decision's single selected document.
+        file_format: Document format; ``html`` gives an ``.html`` file.
 
     Returns:
         ``<docs>/<decision_id>/<decision_id>.pdf`` when selected, else
         ``<docs>/<decision_id>/candidates/<document_id>.pdf``.
     """
+    suffix = HTML_SUFFIX if file_format.lower() == HTML_FORMAT else PDF_SUFFIX
     folder = docs_dir / decision_id
     if selected:
-        return folder / f"{decision_id}{PDF_SUFFIX}"
-    return folder / CANDIDATES_DIR / f"{document_id}{PDF_SUFFIX}"
+        return folder / f"{decision_id}{suffix}"
+    return folder / CANDIDATES_DIR / f"{document_id}{suffix}"
 
 
 def markdown_path_for(pdf: Path) -> Path:
-    """Compute the MinerU Markdown path of a stored PDF.
+    """Compute the Markdown path of a stored PDF or HTML file.
 
     Args:
-        pdf: Stored PDF path (selected or candidate).
+        pdf: Stored file path (selected or candidate).
 
     Returns:
         ``<pdf folder>/mineru/<pdf stem>.md``.
@@ -84,6 +93,27 @@ def is_valid_pdf(path: Path) -> bool:
             return False
         with path.open("rb") as handle:
             return handle.read(len(PDF_MAGIC)) == PDF_MAGIC
+    except OSError:
+        return False
+
+
+def is_valid_document(path: Path) -> bool:
+    """Tell whether ``path`` holds a stored document of the format it is named for.
+
+    Args:
+        path: Candidate file path; ``.html`` expects HTML, else a PDF.
+
+    Returns:
+        True for a regular, non-empty file with the expected content, else
+        False (also when it cannot be read).
+    """
+    if path.suffix.lower() != HTML_SUFFIX:
+        return is_valid_pdf(path)
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            return is_expected_content(handle.read(CONTENT_PROBE_BYTES), path)
     except OSError:
         return False
 

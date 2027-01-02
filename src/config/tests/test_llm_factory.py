@@ -9,9 +9,14 @@ silently repointed the UI server too. Most of what is pinned here is that
 changing one profile leaves the other alone.
 """
 
+import http.server
 import os
+import threading
 import unittest
 from unittest import mock
+
+import dspy
+from dspy.utils.exceptions import LMError
 
 # Provide a dummy token before importing settings-dependent modules.
 os.environ.setdefault("opencorporates_api_token", "dummy")
@@ -402,30 +407,60 @@ class TestCreateLm(unittest.TestCase):
         )
 
 
+class _FailingLlm(http.server.BaseHTTPRequestHandler):
+    """Answers every completion with HTTP 500 and counts the requests."""
+
+    requests = 0
+
+    def do_POST(self) -> None:
+        """Count and fail the request."""
+        type(self).requests += 1
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(500)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        """Keep the test output clean."""
+
+
+class TestFailedRequest(unittest.TestCase):
+    """A real LM against a local server that always fails."""
+
+    def test_no_retries_means_one_request(self) -> None:
+        """LLM_NUM_RETRIES = 0 sends one request, through every layer."""
+        server = http.server.HTTPServer(("127.0.0.1", 0), _FailingLlm)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        profile = LlmProfile(name="batch", provider=PROVIDER_OLLAMA, model_id="m", cache=False)
+        with mock.patch("config.llm_factory.settings.LLM_NUM_RETRIES", 0), \
+                mock.patch("config.llm_factory.settings.OLLAMA_HOST", f"http://127.0.0.1:{server.server_port}"):
+            lm = create_lm(profile)
+        with dspy.context(lm=lm, adapter=dspy.ChatAdapter()), self.assertRaises(LMError):
+            dspy.Predict("question -> answer")(question="q")
+        self.assertEqual(_FailingLlm.requests, 1)
+
+
 class TestLmRuntimeKwargs(unittest.TestCase):
     """The runtime-safety knobs shared by every ``dspy.LM`` in the project."""
 
-    def test_both_retry_spellings_are_disarmed(self) -> None:
-        """``num_retries`` and ``max_retries`` must agree, not merely be set.
+    def test_retries_have_one_owner(self) -> None:
+        """DSPy owns the retries; it refuses a request that carries ``max_retries``."""
+        for retries in (0, 2):
+            with self.subTest(retries=retries), \
+                    mock.patch("config.llm_factory.settings.LLM_NUM_RETRIES", retries):
+                kwargs = lm_runtime_kwargs("openai/qwen3-coder:30b")
+                self.assertEqual(kwargs["num_retries"], retries)
+                self.assertNotIn("max_retries", kwargs)
 
-        LiteLLM aliases one onto the other (``litellm/main.py:5117``), so a
-        config that pins only ``max_retries=0`` has its zero overwritten and
-        silently retries. That is what turned one 6-minute timeout into three.
-        Asserting only one of the two is exactly the check that missed it.
-        """
+    def test_requests_stay_on_litellm_chat_completions(self) -> None:
+        """DSPy's own engine would bypass the LiteLLM token accounting, and its
+        default API for ``openai/`` models is Responses, not Chat Completions."""
         kwargs = lm_runtime_kwargs("openai/qwen3-coder:30b")
 
-        self.assertEqual(kwargs["num_retries"], 0)
-        self.assertEqual(kwargs["max_retries"], 0)
-        self.assertEqual(kwargs["num_retries"], kwargs["max_retries"])
-
-    def test_retry_counts_stay_paired_when_retries_are_enabled(self) -> None:
-        """Re-enabling a retry moves both spellings together."""
-        with mock.patch("config.llm_factory.settings.LLM_NUM_RETRIES", 2):
-            kwargs = lm_runtime_kwargs("openai/qwen3-coder:30b")
-
-        self.assertEqual(kwargs["num_retries"], 2)
-        self.assertEqual(kwargs["max_retries"], 2)
+        self.assertEqual(kwargs["engine"], "litellm")
+        self.assertEqual(kwargs["model_type"], "chat")
 
     def test_output_length_is_capped(self) -> None:
         """An absent ``max_tokens`` is what lets Ollama decode without end."""
@@ -433,6 +468,12 @@ class TestLmRuntimeKwargs(unittest.TestCase):
 
         self.assertEqual(kwargs["max_tokens"], real_settings.LLM_MAX_TOKENS)
         self.assertGreater(kwargs["max_tokens"], 0)
+
+    def test_deepseek_gets_the_cap_under_its_own_name(self) -> None:
+        """DSPy sends ``max_completion_tokens``, which DeepSeek ignores."""
+        kwargs = lm_runtime_kwargs("deepseek/deepseek-reasoner", "enabled")
+
+        self.assertEqual(kwargs["extra_body"], {"max_tokens": real_settings.LLM_MAX_TOKENS})
 
     def test_request_deadline_is_set(self) -> None:
         """Every LM carries the client-side deadline, not only the batch ones."""

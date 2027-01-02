@@ -1,7 +1,6 @@
 import logging
 
 import ollama
-from langchain_core.embeddings import Embeddings
 from config.settings import settings
 import tiktoken
 
@@ -126,10 +125,10 @@ def retrieve_qwen3_embedding(
     return embeddings
 
 
-class Qwen3OllamaEmbeddings(Embeddings):
+class Qwen3OllamaEmbeddings:
     """
-    LangChain compatible embeddings class for using the qwen3-embedding model
-    with a local Ollama server. Useful for injecting into Vector stores
+    ``Embeddings`` implementation for the qwen3-embedding model on an Ollama
+    server. Useful for injecting into Vector stores
     following the Provisioner Pattern.
     """
 

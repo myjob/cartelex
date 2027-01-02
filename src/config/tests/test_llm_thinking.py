@@ -51,24 +51,24 @@ class ThinkingKwargsTest(unittest.TestCase):
     def test_openai_compatible_ollama_uses_extra_body(self) -> None:
         """The ``openai/`` route is Ollama's /v1 endpoint: reasoning_effort only."""
         self.assertEqual(
-            thinking_kwargs("openai/qwen3.6:35b", mode=THINKING_DISABLED),
+            thinking_kwargs("openai/qwen4-opencode:128k", mode=THINKING_DISABLED),
             {"extra_body": {"reasoning_effort": "none"}},
         )
 
     def test_native_ollama_uses_reasoning_effort(self) -> None:
         """LiteLLM maps reasoning_effort onto Ollama's ``think`` flag."""
         self.assertEqual(
-            thinking_kwargs("ollama/qwen3:32b", mode=THINKING_DISABLED),
+            thinking_kwargs("ollama/qwen4-opencode:128k", mode=THINKING_DISABLED),
             {"reasoning_effort": "none"},
         )
         self.assertEqual(
-            thinking_kwargs("ollama_chat/qwen3:32b", mode=THINKING_DISABLED),
+            thinking_kwargs("ollama_chat/qwen4-opencode:128k", mode=THINKING_DISABLED),
             {"reasoning_effort": "none"},
         )
 
     def test_enabled_sends_no_override_to_ollama(self) -> None:
         """Thinking is the Ollama-side default, so enabling it adds nothing."""
-        for model_name in ("openai/qwen3:32b", "ollama/qwen3:32b"):
+        for model_name in ("openai/qwen4-opencode:128k", "ollama/qwen4-opencode:128k"):
             with self.subTest(model_name=model_name):
                 self.assertEqual(thinking_kwargs(model_name, mode=THINKING_ENABLED), {})
 
@@ -80,10 +80,10 @@ class ThinkingKwargsTest(unittest.TestCase):
     def test_default_mode_comes_from_settings(self) -> None:
         """Omitting the mode reads settings.LLM_THINKING_MODE."""
         with patch("config.llm_thinking.settings.LLM_THINKING_MODE", "enabled"):
-            self.assertEqual(thinking_kwargs("openai/qwen3:32b"), {})
+            self.assertEqual(thinking_kwargs("openai/qwen4-opencode:128k"), {})
         with patch("config.llm_thinking.settings.LLM_THINKING_MODE", "disabled"):
             self.assertEqual(
-                thinking_kwargs("openai/qwen3:32b"),
+                thinking_kwargs("openai/qwen4-opencode:128k"),
                 {"extra_body": {"reasoning_effort": "none"}},
             )
 

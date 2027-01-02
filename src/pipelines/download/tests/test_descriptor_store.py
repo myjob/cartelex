@@ -597,5 +597,23 @@ class TestSourceSwitch(StoreTestCase):
             self.store.switch_source("NOPE", local_file_pdf="/p", txt_md_file="/m", language_init="en")
 
 
+class HtmlEntryTest(unittest.TestCase):
+    """Master entry of a decision whose source is an HTML file."""
+
+    def test_html_url_and_path_have_their_own_keys(self) -> None:
+        """``url_html`` is set, ``url_pdf`` stays empty, the paths name the HTML."""
+        with tempfile.TemporaryDirectory() as name:
+            store = MasterDescriptorStore(Path(name) / "master.json")
+            document = CandidateDocument(
+                document_id="D_EN_html", source_url="https://example.org/h", file_format="html")
+            decision = DecisionRequest(decision_id="D", loader_file="f", loader_row=1)
+            store.upsert(decision, document, Path("/docs/D/D.html"), "en")
+            entry = dict(store.entries())["D"]
+        self.assertEqual(entry["webDocDescriptor"]["url_html"], "https://example.org/h")
+        self.assertEqual(entry["webDocDescriptor"]["url_pdf"], "")
+        self.assertEqual(entry["local_file_html"], "/docs/D/D.html")
+        self.assertEqual(entry["txt_md_file"], "/docs/D/mineru/D.md")
+
+
 if __name__ == "__main__":
     unittest.main()

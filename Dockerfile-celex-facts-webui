@@ -1,0 +1,9 @@
+# syntax=docker/dockerfile:1
+# Open WebUI, pinned, with the celex-facts backend pre-registered.
+# No RUN step: nothing is executed, so both platforms build without emulation.
+FROM ghcr.io/open-webui/open-webui:v0.14.3
+
+# Defaults only, no secrets. Open WebUI reads them on the first start of an
+# empty data volume; afterwards its own config database wins.
+ENV ENABLE_OPENAI_API=true \
+    OPENAI_API_BASE_URLS=http://celex-facts-backend-oi_dspy:7777/v1

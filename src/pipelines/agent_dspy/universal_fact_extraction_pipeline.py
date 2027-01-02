@@ -171,7 +171,7 @@ async def main():
     # Setup global LM
     logger.debug("Initializing LM")
     # Cached: the demo re-asks the same question on every run.
-    dspy.configure(lm=create_lm(batch_profile(cache=True)))
+    dspy.configure(lm=create_lm(batch_profile(cache=True)), adapter=dspy.ChatAdapter())
 
     # Initialize HybridSearch Orchestrator
     from tools.celex_tools import CelexDatabaseToolkit  # local import: demo only

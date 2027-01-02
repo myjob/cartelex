@@ -70,10 +70,11 @@ class TestCaseCommissionerIntegration(unittest.TestCase):
                 temperature=settings.LLM_TEMPERATURE,
                 cache=False,
                 num_retries=1,
-                max_retries=0,
+                engine="litellm",
+                model_type="chat",
                 timeout=settings.OLLAMA_TIMEOUT,
                 **thinking_kwargs(model_name),
-            )
+            ), adapter=dspy.ChatAdapter()
         )
 
         cls.fact_repo = FactRepository()

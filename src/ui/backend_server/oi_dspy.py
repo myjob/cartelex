@@ -87,7 +87,7 @@ logger.debug(
     f"Configuring DSPy LM ({ui_profile.provider}: {ui_profile.model_id})"
 )
 lm = create_lm(ui_profile)
-dspy.configure(lm=lm)
+dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
 
 logger.debug("Provisioning FactRepository, CelexDatabaseToolkit, HybridSearch")
 fact_repo = FactRepository()

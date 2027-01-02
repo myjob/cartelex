@@ -3,7 +3,7 @@
 The toolkit no longer owns the caching SQL — it delegates to
 ``QueryEmbeddingRepository.get_or_cache``. These tests pin that delegation and
 the miss/hit semantics, mocking only the system boundaries (embedding provider,
-vector store, repositories).
+repositories).
 """
 
 import unittest
@@ -17,16 +17,14 @@ class CelexToolkitEmbeddingCacheTest(unittest.TestCase):
         """Patch every boundary the toolkit constructor touches."""
         patchers = [
             patch("tools.celex_tools.Qwen3OllamaEmbeddings"),
-            patch("tools.celex_tools.CelexPGVectorPgQwen"),
             patch("tools.celex_tools.FactRepository"),
             patch("tools.celex_tools.ChunkRepository"),
             patch("tools.celex_tools.QueryEmbeddingRepository"),
         ]
         self.mock_embeddings_cls = patchers[0].start()
-        self.mock_vector_store_cls = patchers[1].start()
-        self.mock_fact_repo_cls = patchers[2].start()
-        self.mock_chunk_repo_cls = patchers[3].start()
-        self.mock_query_repo_cls = patchers[4].start()
+        self.mock_fact_repo_cls = patchers[1].start()
+        self.mock_chunk_repo_cls = patchers[2].start()
+        self.mock_query_repo_cls = patchers[3].start()
         for patcher in patchers:
             self.addCleanup(patcher.stop)
 

@@ -7,6 +7,8 @@ from collections.abc import Callable
 import dspy
 import httpx
 import litellm
+import openai
+from dspy.utils.exceptions import LMError
 
 from config.settings import settings
 from pipelines.convert.language import detect_markdown_language
@@ -21,11 +23,30 @@ logger = logging.getLogger(__name__)
 _HEADING = re.compile(r"^#{1,6} ", re.MULTILINE)
 _CHUNK_ID = "chunk"
 _CONNECTION_ERRORS: tuple[type[BaseException], ...] = (
-    litellm.APIConnectionError,
-    litellm.Timeout,
+    # Base of the LiteLLM connection and timeout errors.
+    openai.APIConnectionError,
     litellm.ServiceUnavailableError,
     httpx.ConnectError,
 )
+
+
+def _is_connection_error(exc: BaseException) -> bool:
+    """Tell whether an exception is, or was caused by, an unreachable LLM endpoint.
+
+    DSPy wraps the LiteLLM error in its own type, so the whole chain is checked.
+
+    Args:
+        exc: The exception raised by the predictor.
+
+    Returns:
+        True when any exception in the chain is a connection error.
+    """
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, _CONNECTION_ERRORS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 class TranslateMarkdownChunk(dspy.Signature):
@@ -139,10 +160,12 @@ class MarkdownTranslator(dspy.Module):
         last: ChunkRejected | None = None
         for attempt in range(self._retries + 1):
             try:
-                with dspy.context(lm=self.lm):
+                with dspy.context(lm=self.lm, adapter=dspy.ChatAdapter()):
                     prediction = self.translate(
                         source_language=source_language, markdown_chunk=markdown_chunk)
-            except _CONNECTION_ERRORS as exc:
+            except (LMError, *_CONNECTION_ERRORS) as exc:
+                if not _is_connection_error(exc):
+                    raise
                 raise TranslationConnectionError(str(exc)) from exc
             translated = TranslatedChunk.model_validate(prediction.translation).markdown
             try:
