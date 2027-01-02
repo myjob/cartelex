@@ -1,6 +1,7 @@
 """EN-first candidate selection for the HTTP document downloader.
 
-Pure logic, no I/O. Only PDF candidates are selectable.
+Pure logic, no I/O. PDF candidates are preferred; the EUR-Lex HTML version is
+the fallback of a decision without any PDF.
 """
 
 from pydantic import BaseModel, Field
@@ -13,6 +14,8 @@ from pipelines.download.models import (
 
 ORIGIN_PRIORITY: tuple[str, ...] = ("eur-lex", "ec.europa.eu", "db-comp")
 PDF_FORMAT = "pdf"
+HTML_FORMAT = "html"
+HTML_ORIGIN = "eur-lex"
 ENGLISH = "EN"
 GERMAN = "DE"
 LANGUAGE_NA = "NA"
@@ -72,8 +75,10 @@ class CandidateSelector:
         """Select the candidates to download for a decision.
 
         Rules: an EN PDF wins (origin priority); else unmarked PDFs are all
-        kept (undecided); else one original-language PDF is chosen; no PDF
-        yields no_pdf_source.
+        kept (undecided); else one original-language PDF is chosen. Without
+        a PDF the same rules pick an EUR-Lex HTML version with a known
+        language (other sites' HTML is often only an index page); without
+        that either, the decision is no_pdf_source.
 
         Args:
             decision: Decision with its candidate documents.
@@ -85,17 +90,21 @@ class CandidateSelector:
         Raises:
             None.
         """
-        pdfs = [c for c in decision.candidates if c.file_format.lower() == PDF_FORMAT]
-        others = [c for c in decision.candidates if c not in pdfs]
-        if not pdfs:
+        pool = [c for c in decision.candidates if c.file_format.lower() == PDF_FORMAT]
+        if not pool:
+            pool = [c for c in decision.candidates
+                    if c.file_format.lower() == HTML_FORMAT
+                    and c.origin == HTML_ORIGIN and c.language is not None]
+        others = [c for c in decision.candidates if c not in pool]
+        if not pool:
             return Selection(
                 status=SelectionStatus.NO_PDF_SOURCE,
                 not_selected=others,
                 language_init=LANGUAGE_NA,
             )
 
-        english = [c for c in pdfs if c.language == ENGLISH]
-        unmarked = [c for c in pdfs if c.language is None]
+        english = [c for c in pool if c.language == ENGLISH]
+        unmarked = [c for c in pool if c.language is None]
         if english:
             chosen = [min(english, key=_origin_rank)]
             status, language_init = SelectionStatus.SELECTED, ENGLISH.lower()
@@ -103,12 +112,12 @@ class CandidateSelector:
             chosen = unmarked
             status, language_init = SelectionStatus.UNDECIDED, LANGUAGE_NA
         else:
-            best = min(pdfs, key=_original_key)
+            best = min(pool, key=_original_key)
             chosen = [best]
             status = SelectionStatus.SELECTED
             language_init = (best.language or LANGUAGE_NA).lower()
 
-        rest = [c for c in pdfs if all(c is not s for s in chosen)]
+        rest = [c for c in pool if all(c is not s for s in chosen)]
         return Selection(
             status=status,
             selected=chosen,

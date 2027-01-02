@@ -95,7 +95,7 @@ _RUN_ID_FORMAT = "book-%Y%m%d-%H%M%S"
 
 def _configure_dspy() -> None:
     """Configure the global DSPy LM from the shared batch profile."""
-    dspy.configure(lm=create_lm(batch_profile()))
+    dspy.configure(lm=create_lm(batch_profile()), adapter=dspy.ChatAdapter())
 
 
 def _default_run_id(now: datetime | None = None) -> str:

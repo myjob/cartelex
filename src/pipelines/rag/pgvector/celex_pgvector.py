@@ -1,19 +1,21 @@
 """
-LangChain-derived vector store for Celex document embeddings.
+Vector store for Celex document and book embeddings.
 
-This module owns `CelexPGVector` (a PGVector subclass) and its two companion
-ORM models — `CollectionStore` and `CelexEmbeddingStore` — which are registered
-under a dedicated `VectorBase`.
+This module owns `CelexPGVector` and its ORM models, which are registered under
+a dedicated `VectorBase`. The store only writes; searches go through
+`ChunkRepository`. The table names `langchain_pg_collection` and
+`langchain_pg_embedding` date from the former LangChain base class.
 
-
-Session management: `CelexPGVector` inherits `_make_sync_session()` from
-LangChain's `PGVector` and does not use the shared `session.py` factory.
+Session management: `CelexPGVector` has its own engine and session factory and
+does not use the shared `session.py` factory.
 """
 
 from __future__ import annotations
 
-import uuid
 import logging
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import (
     Any,
     List,
@@ -24,24 +26,28 @@ from typing import (
 from typing import cast as typing_cast
 
 import sqlalchemy
-from langchain_core.documents import Document
-from sqlalchemy import String, Integer, DateTime, select, func
+from sqlalchemy import DateTime, Engine, Integer, String, create_engine, func, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID, JSON
-from sqlalchemy.orm import deferred, relationship, Session, declarative_base
+from sqlalchemy.orm import Session, declarative_base, deferred, relationship, scoped_session, sessionmaker
 from pgvector.sqlalchemy import Vector
 
-from langchain_postgres.vectorstores import (
-    PGVector
-)
 from sqlalchemy.dialects.postgresql import insert
 
 from pipelines.rag.pgvector.session import column_exists, warn_once
+from pipelines.utils.rag_types import Document, Embeddings
 
 logger = logging.getLogger(__name__)
 
 _LINEAGE_MIGRATION = "src/pipelines/rag/pgvector/migrate_document_lineage.sql"
 
-# Separate declarative base for LangChain vector-store models.
+# Serialises concurrent CREATE EXTENSION calls. The key is the one LangChain
+# used, so old and new processes still exclude each other.
+_CREATE_EXTENSION = sqlalchemy.text(
+    "SELECT pg_advisory_xact_lock(1573678846307946496);"
+    "CREATE EXTENSION IF NOT EXISTS vector;"
+)
+
+# Separate declarative base for the vector-store models.
 # See module docstring for why this is distinct from models.Base.
 VectorBase = declarative_base()
 
@@ -201,74 +207,84 @@ class PgEmbeddingBookQwen3Store(VectorBase):
     doc_pos = sqlalchemy.Column(Integer, nullable=True)
 
 
-def _get_celex_embedding_collection_store(vector_dimension: Optional[int] = None) -> Any:
-    """
-    Returns the custom models for the Celex vector store.
-    Arguments are ignored as we use static class definitions for better IDE support.
-    """
-    return CelexEmbeddingStore, CollectionStore
+class CelexPGVector:
+    """Embeds documents and writes them to a pgvector table, skipping duplicates."""
 
+    #: ORM model of the table this store writes to.
+    _EMBEDDING_STORE: type = CelexEmbeddingStore
 
-def _get_pg_embedding_qwen_store(vector_dimension: Optional[int] = None) -> Any:
-    """
-    Returns the pg_embedding_qwen models for the Qwen3 vector store.
-    Arguments are ignored as we use static class definitions for better IDE support.
-    """
-    return PgEmbeddingQwenStore, CollectionStore
+    def __init__(
+        self,
+        embeddings: Embeddings,
+        *,
+        connection: str | Engine,
+        collection_name: str,
+        engine_args: dict[str, Any] | None = None,
+    ) -> None:
+        """Connect and create the extension, tables and collection if missing.
 
+        Args:
+            embeddings: Embeds the document texts.
+            connection: Database URL, or an engine to share.
+            collection_name: Collection that new rows belong to.
+            engine_args: Arguments for ``create_engine``; ignored for an engine.
 
-def _get_pg_embedding_book_qwen_store(vector_dimension: Optional[int] = None) -> Any:
-    """
-    Returns the pg_embedding_book_qwen models for the book-section vector store.
-    Arguments are ignored as we use static class definitions for better IDE support.
-    """
-    return PgEmbeddingBookQwen3Store, CollectionStore
-
-
-class CelexPGVector(PGVector):
-    def __post_init__(self) -> None:
-        """Initialize the store."""
-        if self.create_extension:
-            self.create_vector_extension()
-
-        # Use our custom store generator
-        # Note: vector_dimension is ignored by our static implementation
-        EmbeddingStore, CollectionStore = _get_celex_embedding_collection_store(
-            self._embedding_length
+        Raises:
+            sqlalchemy.exc.SQLAlchemyError: If the database cannot be set up.
+        """
+        self.embeddings = embeddings
+        self.collection_name = collection_name
+        self.EmbeddingStore = self._EMBEDDING_STORE
+        self._engine = (
+            connection if isinstance(connection, Engine)
+            else create_engine(connection, **(engine_args or {}))
         )
-        self.CollectionStore = CollectionStore
-        self.EmbeddingStore = EmbeddingStore
-        self.create_tables_if_not_exists()
-        self.create_collection()
+        self._session_maker = scoped_session(sessionmaker(bind=self._engine))
+        self._create_vector_extension()
+        self._create_tables()
+        self._create_collection()
 
-    def create_tables_if_not_exists(self) -> None:
+    def _create_vector_extension(self) -> None:
+        """Create the ``vector`` extension unless it exists."""
+        with self._engine.connect() as connection:
+            connection.execute(_CREATE_EXTENSION)
+            connection.commit()
+
+    def _create_tables(self) -> None:
+        """Create the vector tables that do not exist yet."""
         with self._make_sync_session() as session:
             VectorBase.metadata.create_all(session.get_bind())
             session.commit()
 
-    async def acreate_tables_if_not_exists(self) -> None:
-        assert self._async_engine, "This method must be called with async_mode"
-        async with self._async_engine.begin() as conn:
-            await conn.run_sync(VectorBase.metadata.create_all)
-
-    def drop_tables(self) -> None:
+    def _create_collection(self) -> None:
+        """Create the collection row unless it exists."""
         with self._make_sync_session() as session:
-            VectorBase.metadata.drop_all(session.get_bind())
+            CollectionStore.get_or_create(session, self.collection_name)
             session.commit()
 
-    async def adrop_tables(self) -> None:
-        assert self._async_engine, "This method must be called with async_mode"
-        await self.__apost_init__()  # Lazy async init
-        async with self._async_engine.begin() as conn:
-            await conn.run_sync(VectorBase.metadata.drop_all)
+    @contextmanager
+    def _make_sync_session(self) -> Iterator[Session]:
+        """Open a session on the store's engine and close it afterwards."""
+        with self._session_maker() as session:
+            yield session
+
+    def get_collection(self, session: Session) -> CollectionStore | None:
+        """Return the store's collection row.
+
+        Args:
+            session: Open session.
+
+        Returns:
+            The collection, or None if it does not exist.
+        """
+        return CollectionStore.get_by_name(session, self.collection_name)
 
     #: Metadata key (and promoted column) that, together with ``chunk_hash``,
     #: identifies a chunk for deduplication: ``celex_id`` for decision chunks,
     #: ``book_name`` for book sections (see ``CelexPGVectorPgBookQwen3``).
     _DEDUP_KEY_FIELD: str = "celex_id"
-    #: Metadata keys promoted to their own columns on insert and copied back
-    #: into ``Document.metadata`` on read. ``section_type`` / ``context_prefix``
-    #: are deliberately absent: the backfill batches write them after ingest,
+    #: Metadata keys promoted to their own columns on insert.
+    #: ``section_type`` / ``context_prefix`` are deliberately absent: the backfill batches write them after ingest,
     #: and an id-collision re-ingest must not reset them to NULL.
     _PROMOTED_COLUMNS: tuple[str, ...] = (
         "doc_type", "token_count", "path", "chunk_hash", "doc_pos",
@@ -279,19 +295,34 @@ class CelexPGVector(PGVector):
     _LINEAGE_COLUMN: str | None = None
     #: Metadata key that carries the lineage value on every input chunk.
     _LINEAGE_KEY: str = "document_id"
-    #: Columns a metadata filter may address directly instead of via JSONB.
-    _FILTER_COLUMNS: frozenset[str] = frozenset({
-        "celex_id", "doc_type", "token_count", "path", "chunk_hash",
-        "doc_pos", "section_type", "context_prefix",
-    })
+    def add_documents(self, documents: list[Document]) -> list[str]:
+        """Embed documents and add them to the store.
+
+        Args:
+            documents: Documents to add; a missing ``id`` is generated.
+
+        Returns:
+            The ids of all input documents, skipped duplicates included.
+
+        Raises:
+            ValueError: If the collection does not exist.
+        """
+        if not documents:
+            return []
+        texts = [document.page_content for document in documents]
+        return self.add_embeddings(
+            texts=texts,
+            embeddings=self.embeddings.embed_documents(texts),
+            metadatas=[document.metadata for document in documents],
+            ids=[document.id for document in documents],
+        )
 
     def add_embeddings(
         self,
         texts: Sequence[str],
         embeddings: List[List[float]],
         metadatas: Optional[List[dict]] = None,
-        ids: Optional[List[str]] = None,
-        **kwargs: Any,
+        ids: Optional[List[str | None]] = None,
     ) -> List[str]:
         """Add embeddings, promoting metadata to columns and skipping duplicates.
 
@@ -455,55 +486,6 @@ class CelexPGVector(PGVector):
         self._lineage_column_present = present
         return present
 
-    def _results_to_docs_and_scores(self, results: Any) -> List[Tuple[Document, float]]:
-        """Return docs and scores, with the promoted columns copied into metadata.
-
-        Args:
-            results: Raw query results from the vector store.
-
-        Returns:
-            List of ``(Document, score)`` tuples.
-        """
-        store_name = self.EmbeddingStore.__name__
-        docs = []
-        for result in results:
-            store = getattr(result, store_name)
-            metadata = store.cmetadata or {}
-            metadata["collection_id"] = str(store.collection_id)
-            for column in (self._DEDUP_KEY_FIELD, *self._PROMOTED_COLUMNS):
-                metadata[column] = getattr(store, column)
-            doc = Document(
-                id=str(store.id),
-                page_content=store.document,
-                metadata=metadata,
-            )
-            score = result.distance if self.embeddings is not None else None
-            docs.append((doc, score))
-        return docs
-
-    def _handle_field_filter(self, field: str, value: Any) -> Any:
-        """Filter on a promoted column directly, else fall back to JSONB.
-
-        Args:
-            field: Metadata field name.
-            value: Scalar value or an operator dict (``{"$eq": v}`` /
-                ``{"$in": [...]}``); other operators fall back to the default.
-
-        Returns:
-            SQLAlchemy filter expression.
-        """
-        if field in self._FILTER_COLUMNS and hasattr(self.EmbeddingStore, field):
-            col_attr = getattr(self.EmbeddingStore, field)
-            if isinstance(value, dict):
-                op, val = list(value.items())[0]
-                if op == "$eq":
-                    return col_attr == val
-                if op == "$in":
-                    return col_attr.in_(val)
-            else:
-                return col_attr == value
-        return super()._handle_field_filter(field, value)
-
 
 class CelexPGVectorPgQwen(CelexPGVector):
     """
@@ -514,20 +496,8 @@ class CelexPGVectorPgQwen(CelexPGVector):
     column is retained for schema compatibility.
     """
 
+    _EMBEDDING_STORE = PgEmbeddingQwenStore
     _LINEAGE_COLUMN = "document_id"
-
-    def __post_init__(self) -> None:
-        """Initialise the store using the pg_embedding_qwen table."""
-        if self.create_extension:
-            self.create_vector_extension()
-
-        EmbeddingStore, CollectionStore = _get_pg_embedding_qwen_store(
-            self._embedding_length
-        )
-        self.CollectionStore = CollectionStore
-        self.EmbeddingStore = EmbeddingStore
-        self.create_tables_if_not_exists()
-        self.create_collection()
 
 
 class CelexPGVectorPgBookQwen3(CelexPGVector):
@@ -539,25 +509,9 @@ class CelexPGVectorPgBookQwen3(CelexPGVector):
     chunk_hash)`` instead of ``(celex_id, chunk_hash)``.
     """
 
-    def __post_init__(self) -> None:
-        """Initialise the store using the pg_embedding_book_qwen table."""
-        if self.create_extension:
-            self.create_vector_extension()
-
-        EmbeddingStore, CollectionStore = _get_pg_embedding_book_qwen_store(
-            self._embedding_length
-        )
-        self.CollectionStore = CollectionStore
-        self.EmbeddingStore = EmbeddingStore
-        self.create_tables_if_not_exists()
-        self.create_collection()
-
+    _EMBEDDING_STORE = PgEmbeddingBookQwen3Store
     _DEDUP_KEY_FIELD = "book_name"
     _PROMOTED_COLUMNS = (
         "doc_type", "token_count", "path", "level", "title", "text_line",
         "source", "chunk_hash", "doc_pos",
     )
-    _FILTER_COLUMNS = frozenset({
-        "book_name", "doc_type", "token_count", "path", "level", "title",
-        "text_line", "source", "chunk_hash", "doc_pos",
-    })

@@ -1,5 +1,5 @@
 """
-LLM benchmark: qwen3-coder:30b (baseline) vs qwen3.6:35b (no-think candidate).
+LLM benchmark: qwen3-coder:30b (baseline) vs qwen4-opencode:128k (no-think candidate).
 
 Loads fact-extraction questions from FACT_EXTRACTOR.yaml, runs them against a
 hardcoded EU cartel decision chunk on both OLLAMA models, and prints a
@@ -23,7 +23,7 @@ from pipelines.agent_dspy.fact_extractor_param import load_structs
 logger = logging.getLogger(__name__)
 
 MODEL_BASELINE = "qwen3-coder:30b"
-MODEL_CANDIDATE = "qwen3.6:35b"
+MODEL_CANDIDATE = "qwen4-opencode:128k"
 
 # EU cartel decision excerpt — Vitamins cartel, COMP/E-1/37.512, 21 Nov 2001.
 # Covers Article 81 EC Treaty, horizontal price-fixing, large fines, 1989–1999.
@@ -171,7 +171,7 @@ def _load_questions(fact_names: list[str]) -> dict[str, str]:
 
 
 class LLMBenchmarkTest(unittest.TestCase):
-    """Benchmark qwen3-coder:30b vs qwen3.6:35b (no-think) on EU cartel fact extraction."""
+    """Benchmark qwen3-coder:30b vs qwen4-opencode:128k (no-think) on EU cartel fact extraction."""
 
     lm_baseline: dspy.LM
     lm_candidate: dspy.LM
@@ -186,7 +186,7 @@ class LLMBenchmarkTest(unittest.TestCase):
         baseline_model_name = f"openai/{MODEL_BASELINE}"
         candidate_model_name = f"openai/{MODEL_CANDIDATE}"
         cls.lm_baseline = dspy.LM(
-            baseline_model_name,
+            baseline_model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=False,
@@ -194,7 +194,7 @@ class LLMBenchmarkTest(unittest.TestCase):
             **thinking_kwargs(baseline_model_name, mode=THINKING_DISABLED),
         )
         cls.lm_candidate = dspy.LM(
-            candidate_model_name,
+            candidate_model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=False,
@@ -219,7 +219,7 @@ class LLMBenchmarkTest(unittest.TestCase):
         lm:
             The DSPy LM instance to warm up.
         """
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
         predictor = dspy.Predict(FactExtractionSig)
         predictor(document="test", question="say ok")
 
@@ -242,7 +242,7 @@ class LLMBenchmarkTest(unittest.TestCase):
             Timing, raw answer, and accuracy score for this question/model pair.
         """
         question = self.questions[fact_name]
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
         predictor = dspy.Predict(FactExtractionSig)
 
         t0 = time.perf_counter()
@@ -265,7 +265,7 @@ class LLMBenchmarkTest(unittest.TestCase):
         Run all benchmark questions through both models, print a comparison report,
         and assert minimum quality thresholds.
 
-        The candidate model (qwen3.6:35b, no-think) must reach at least 80% of the
+        The candidate model (qwen4-opencode:128k, no-think) must reach at least 80% of the
         baseline model's average accuracy score, acknowledging that disabling reasoning
         may trade some accuracy for speed.
         """

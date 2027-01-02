@@ -6,10 +6,10 @@ here and registered against the shared `Base`.  This ensures that a single call
 to `Base.metadata.create_all(engine)` can materialize the full schema and that
 Alembic autogenerate sees all tables in one place.
 
-Note: LangChain vector-store models (`CollectionStore`, `CelexEmbeddingStore`)
-are intentionally kept in `celex_pgvector.py` under a separate `VectorBase`
-because they interact with LangChain's internal session management and require
-`extend_existing=True` to co-exist with LangChain's own table definitions.
+Note: the vector-store models (`CollectionStore`, `CelexEmbeddingStore`,
+`PgEmbeddingQwenStore`, `PgEmbeddingBookQwen3Store`) are kept in
+`celex_pgvector.py` under a separate `VectorBase`, so that the store creates
+only its own tables.
 """
 import datetime
 import uuid
@@ -495,7 +495,7 @@ class SourceRegistry(Base):
     )
     celex_id = Column(String, nullable=True)
     # Stable identifier inside pg_embedding_qwen / pg_embedding_book_qwen.
-    # varchar (not uuid) because those tables are LangChain-owned and key on a
+    # varchar (not uuid) because those tables are vector-store-owned and key on a
     # varchar id holding UUID-format strings; matching the type avoids casts.
     chunk_id = Column(String, nullable=True)
     # doc_pos values — used for backfill and human-readable display only
@@ -584,7 +584,7 @@ class FactEvidence(Base):
     fact therefore carries exactly one ledger entry and the table is never
     sparse — see migrate_fact_evidence.sql.
 
-    ``chunk_id`` is the stable ``pg_embedding_qwen.id`` (a LangChain-owned
+    ``chunk_id`` is the stable ``pg_embedding_qwen.id`` (a store-owned
     varchar holding a UUID-format string), or ``NULL`` for the summary row.
     The verdict label/score mirror the LLM/​deterministic support decision.
     """
@@ -618,7 +618,7 @@ class FactEvidence(Base):
         ForeignKey(f"{SCHEMA}.facts.id", ondelete="CASCADE"),
         nullable=False,
     )
-    # varchar (not uuid) to match the LangChain-owned pg_embedding_qwen.id.
+    # varchar (not uuid) to match the store-owned pg_embedding_qwen.id.
     # NULL for the per-fact summary row.
     chunk_id = Column(String, nullable=True)
 
@@ -648,7 +648,7 @@ class Fact2BookCheck(Base):
     than duplicate.
 
     ``book_chunk_id`` is the stable ``pg_embedding_book_qwen.id`` (a
-    LangChain-owned varchar holding a UUID-format string) of the chunk whose
+    store-owned varchar holding a UUID-format string) of the chunk whose
     chapter context was judged against the fact. It is a payload column, not
     part of the key: the reranker re-selects the anchor on every run, so keying
     on it would insert a second row whenever the anchor drifted.
@@ -683,7 +683,7 @@ class Fact2BookCheck(Base):
     )
     celex_id = Column(Text, nullable=False)
     case_id = Column(Text, nullable=True)
-    # varchar to match the LangChain-owned pg_embedding_book_qwen.id type.
+    # varchar to match the store-owned pg_embedding_book_qwen.id type.
     book_chunk_id = Column(String, nullable=False)
     book_path = Column(Text, nullable=True)
     explanation = Column(Text, nullable=False)

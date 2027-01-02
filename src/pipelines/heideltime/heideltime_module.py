@@ -330,7 +330,7 @@ class HeidelTimeEventModule(dspy.Module):
         super().__init__()
         self.sql_store = sql_store
         self.retriever = retriever
-        self.extract = dspy.ChainOfThought(HeidelTimeEventSignature)
+        self.extract = dspy.ChainOfThought(HeidelTimeEventSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Enrich HeidelTime dates with LLM-extracted events for a CELEX document.
@@ -535,7 +535,7 @@ class HeidelTimeEventAggregateModule(dspy.Module):
         """Inject the fact store and build the aggregation predictor."""
         super().__init__()
         self.sql_store = sql_store
-        self.aggregate = dspy.ChainOfThought(HeidelTimeEventAggregateSignature)
+        self.aggregate = dspy.ChainOfThought(HeidelTimeEventAggregateSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Return the most critical aggregated HeidelTime events for a CELEX document.
@@ -640,8 +640,8 @@ class HeideltimeCartelPeriodModule(dspy.Module):
         super().__init__()
         self.sql_store = sql_store
         self.inheritor = inheritor
-        self.select_conduct = dspy.ChainOfThought(HeideltimeConductEventsSignature)
-        self.extract_period = dspy.ChainOfThought(HeideltimeCartelPeriodSignature)
+        self.select_conduct = dspy.ChainOfThought(HeideltimeConductEventsSignature, rationale_field_type=str)
+        self.extract_period = dspy.ChainOfThought(HeideltimeCartelPeriodSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Return the cartel period of a CELEX document as ``START : END``.

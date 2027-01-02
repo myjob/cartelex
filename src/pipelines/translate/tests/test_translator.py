@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import dspy
 import litellm
+from dspy.utils.exceptions import LMError, LMServerError
 
 from pipelines.translate.models import (
     ChunkRejected,
@@ -180,6 +181,21 @@ class TranslatorTests(unittest.TestCase):
         with self.assertRaises(TranslationConnectionError):
             _translator(predictor)(markdown_chunk=SOURCE, source_language="German")
         self.assertEqual(len(predictor.calls), 1)
+
+    def test_refused_connection_mapped(self) -> None:
+        """A real refused request is recognised inside the DSPy error."""
+        lm = dspy.LM("openai/fake", api_base="http://127.0.0.1:9/v1", api_key="x", engine="litellm",
+                     model_type="chat", cache=False, num_retries=0)
+        translator = MarkdownTranslator(
+            lm, dspy.Predict(TranslateMarkdownChunk), retries=1, ratio_min=0.5, ratio_max=2.0,
+            language_min_chars=20)
+        with self.assertRaises(TranslationConnectionError):
+            translator(markdown_chunk=SOURCE, source_language="German")
+
+    def test_other_llm_error_propagates(self) -> None:
+        """A provider error that is no connection problem keeps its type."""
+        with self.assertRaises(LMError):
+            _translator(_Predictor(LMServerError("boom")))(markdown_chunk=SOURCE, source_language="German")
 
 
 if __name__ == "__main__":

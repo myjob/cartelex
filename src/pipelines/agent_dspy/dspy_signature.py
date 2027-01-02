@@ -400,21 +400,23 @@ class CaseSummarySignature(dspy.Signature):
 
 class FactCaseTitleOutput(BaseModel):
     case_id: str = Field(
-        description="The case ID as found in the text, such as 'IV/35814', 'COMP/B-2/37.766' or 'AT.40023'. reply with 'NA' if not found."
+        description="The Commission's case number as printed in the text, including the letters printed directly before the number, but without the word 'Case' and without the title. Only if the text prints no case number, use the number of the decision (year and serial number). Reply with 'NA' if it prints neither."
     )
     title: str = Field(
-        description="The title as found in the text, such as 'Extra alloy' or 'Cross-border access to pay-TV'. reply with 'NA' if not found."
+        description="The short name of the case as printed in the text: the parties, product or agreement named next to the case number, else the full subject after 'concerning'. Reply with 'NA' if the text prints none."
     )
 
 
 class FactCaseTitleSignature(dspy.Signature):
     """
-    Extract the case ID and title exactly as they appear in the provided document chunk.
-    Return the entire row that contains the case ID and title.
+    Extract the case number and the case title exactly as they appear in the provided document chunk.
+    The title tells this case apart from other cases. Document headings, the name of the institution,
+    the date, treaty and regulation articles, and notes in any language on which text is authentic or binding are not titles:
+    reply with 'NA' when the chunk offers nothing else.
     """
 
     context = dspy.InputField(desc="The document text (first page of the case).")
-    output: FactCaseTitleOutput = dspy.OutputField(desc="The extracted case title row.")
+    output: FactCaseTitleOutput = dspy.OutputField(desc="The extracted case number and title.")
 
 
 class NaceClassPick(BaseModel):

@@ -38,9 +38,6 @@ class TestCelexDatabaseToolkit(unittest.TestCase):
         cls.db_url = cls.toolkit.db_url
         cls.engine = create_engine(cls.db_url)
 
-    def test_toolkit_initialization(self):
-        self.assertIsNotNone(self.toolkit.vector_store)
-
     def test_search_document_chunk4celex_id(self):
         # Use a known celex_id if possible, or just check return type
         celex_id = "AT_40760_9770404_1218_4" # Example from earlier context

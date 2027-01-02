@@ -802,6 +802,9 @@ class Config:
         "application/pdf;type=pdfa1a, application/pdf;type=pdfa1b, "
         "application/pdf;type=pdfa2a, application/pdf;type=pdf",
     )
+    # HTML versions, fetched only for decisions without any PDF.
+    DOWNLOAD_CELLAR_ACCEPT_HTML = os.getenv(
+        "DOWNLOAD_CELLAR_ACCEPT_HTML", "application/xhtml+xml, text/html;q=0.9")
 
     # PDF-to-Markdown conversion (batch.Main_convert_pdf_markdown) against a
     # self-hosted MinerU 4.1 Tasks API. The API key is a secret: set it in
@@ -1026,6 +1029,23 @@ class Config:
         r"(?i)(periodic penalty payments?|following fines"
         r"|fines? (?:is|are|shall be) (?:hereby )?imposed)",
     )
+    # The operative article that imposes the fines. Its chunks always reach the
+    # fines extraction, also when the search ranks them out (38344_5856_3,
+    # 39092_7226_4). Same shared syntax as above.
+    FINE_ARTICLE_REGEX = os.getenv(
+        "FINE_ARTICLE_REGEX",
+        r"(?i)(fines?[^.]{0,120}(?:is|are|shall be)\s+(?:hereby\s+)?imposed"
+        r"|following\s+fines?|hereby imposes?[^.]{0,80}fine"
+        r"|impos\w+ (?:a|the following) fine)",
+    )
+    # A currency next to a number, either way round.
+    FINE_AMOUNT_REGEX = os.getenv(
+        "FINE_AMOUNT_REGEX",
+        r"(?i)((?:EUR|ECU|€|units? of account|euro)\W{0,3}[0-9(]"
+        r"|[0-9][0-9 .,]{3,}\s*(?:EUR|ECU|€|units? of account|u\.a))",
+    )
+    # Chunks after the article's first one that may continue its list of amounts.
+    FINE_ARTICLE_WINDOW = int(os.getenv("FINE_ARTICLE_WINDOW", "8"))
     # The fact whose stored False means the Commission found no infringement.
     FINE_INFRINGEMENT_FACT_NAME = os.getenv(
         "FINE_INFRINGEMENT_FACT_NAME", "case_commission_infringement"

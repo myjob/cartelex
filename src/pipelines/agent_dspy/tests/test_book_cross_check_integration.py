@@ -98,11 +98,12 @@ class TestBookCrossCheckIntegrationIV26699(unittest.TestCase):
             api_key="ollama",
             cache=False,
             num_retries=1,
-            max_retries=0,
+            engine="litellm",
+            model_type="chat",
             timeout=settings.OLLAMA_TIMEOUT,
             **thinking_kwargs(model_name),
         )
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
 
         tools = CelexDatabaseToolkit(fact_repo=cls.fact_repo)
         book_searcher = HybridBookSearchToolkit(tools=tools)

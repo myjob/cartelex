@@ -48,7 +48,7 @@ from pipelines.download.descriptor_store import MasterDescriptorStore
 from pipelines.download.fetcher import HttpDocumentFetcher
 from pipelines.download.local_pdf import (
     existing_file_result,
-    is_valid_pdf,
+    is_valid_document,
     remove_new_file,
 )
 from pipelines.download.master_identity import MasterIdentityIndex
@@ -264,7 +264,7 @@ class DownloadOrchestrator:
         Raises:
             OSError: If an existing file cannot be hashed.
         """
-        valid = is_valid_pdf(job.target)
+        valid = is_valid_document(job.target)
         if offline and not valid:
             recorder.fail(job.decision, job.selection, failed_result(
                 job.candidate, f"{REASON_FILE_MISSING_OFFLINE}: {job.target}"))
@@ -346,7 +346,7 @@ class DownloadOrchestrator:
         Raises:
             OSError: If the duplicate file cannot be removed.
         """
-        if result.outcome is Outcome.DOWNLOADED and is_valid_pdf(job.target):
+        if result.outcome is Outcome.DOWNLOADED and is_valid_document(job.target):
             owner = recorder.content_owner(job.decision.decision_id,
                                            job.candidate.document_id, result.sha256)
             if owner is None:

@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -34,6 +35,7 @@ from pipelines.agent_dspy.dspy_signature import (
     NaceClassPickSignature,
     join_start_end_pair,
 )
+from extract.rag.models.chunk_vo import ChunkVo, SectionType
 from extract.rag.ranker.ranker_factory import RankerProtocol
 from pipelines.agent_dspy.book_cross_check_module import (
     BookReferenceType,
@@ -249,7 +251,7 @@ class TitleFallbackModule(dspy.Module):
     def __init__(self, sql_store: SQLFactStore):
         super().__init__()
         self.sql_store = sql_store
-        self.infer = dspy.ChainOfThought(FactFromTitleSignature)
+        self.infer = dspy.ChainOfThought(FactFromTitleSignature, rationale_field_type=str)
 
     @staticmethod
     def _title_rows_are_na(title_row: Any) -> bool:
@@ -349,10 +351,10 @@ class UniversalFactModule(dspy.Module):
             searcher, "repo", None
         )
 
-        self.extract = dspy.ChainOfThought(GenericExtractionSignature)
-        self.verify = dspy.ChainOfThought(GenericVerificationSignature)
+        self.extract = dspy.ChainOfThought(GenericExtractionSignature, rationale_field_type=str)
+        self.verify = dspy.ChainOfThought(GenericVerificationSignature, rationale_field_type=str)
         self.find_doc_references = dspy.ChainOfThought(
-            DetermineSupportingChunksSignature
+            DetermineSupportingChunksSignature, rationale_field_type=str
         )
         self.title_fallback = TitleFallbackModule(sql_store=sql_store)
 
@@ -401,7 +403,22 @@ class UniversalFactModule(dspy.Module):
             return False
         return 0 < total_tokens <= settings.SMALL_DOC_CONTEXT_TOKEN_LIMIT
 
-    def forward(self, params: FactExtractorParamVO):
+    def forward(
+        self,
+        params: FactExtractorParamVO,
+        required_chunks: Optional[list[ChunkVo]] = None,
+    ) -> dspy.Prediction:
+        """Extract a fact from stored facts, the full document or a search.
+
+        Args:
+            params: Extraction parameters of the fact.
+            required_chunks: Chunks a search result must contain. Those it
+                lacks are put before the ranked ones; stored facts and the
+                full document are used as they are.
+
+        Returns:
+            dspy.Prediction: ``output`` is a ``FactOutput``.
+        """
         # 1. Provisioning (The Slick Pipe)
         context = ""
         source = ""
@@ -437,8 +454,15 @@ class UniversalFactModule(dspy.Module):
                 section_types=params.section_scope,
             )
             logger.debug(f"Hybrid lookup took {time.perf_counter() - t0:.4f}s")
+            found = {c.doc_pos for c in ranked_chunks}
+            missing = [c for c in required_chunks or [] if c.doc_pos not in found]
+            if missing:
+                logger.info(
+                    "%s %s: adding required chunks %s the search left out",
+                    params.target_fact_name, params.celex_id, [c.doc_pos for c in missing],
+                )
             context = "\n---\n".join(
-                [f"[doc_pos: {c.doc_pos}]\n{c.chunk}" for c in ranked_chunks]
+                [f"[doc_pos: {c.doc_pos}]\n{c.chunk}" for c in [*missing, *ranked_chunks]]
             )
 
         logger.debug(f"Context for '{params.target_fact_name}': {context[:40]}...")
@@ -749,7 +773,7 @@ class BookFactModule(dspy.Module):
         super().__init__()
         self.sql_store = sql_store
         self.book_searcher = book_searcher
-        self.extract = dspy.ChainOfThought(GenericExtractionSignature)
+        self.extract = dspy.ChainOfThought(GenericExtractionSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO):
         """Run keyword-existence check against book embeddings.
@@ -1456,7 +1480,7 @@ class SignatureBlockModule(dspy.Module):
         self.sql_store = sql_store
         self.chunk_repo = chunk_repo
         self.fallback = fallback
-        self.extract = dspy.ChainOfThought(GenericExtractionSignature)
+        self.extract = dspy.ChainOfThought(GenericExtractionSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Extract the commissioner of ``params.celex_id``.
@@ -1513,6 +1537,9 @@ class FinesModule(dspy.Module):
     extraction over a text without fine wording becomes the no-fine row. Any
     other empty result stays empty, i.e. "not found".
 
+    The operative article that imposes the fines is always part of the
+    extraction context, also when the search ranks it out.
+
     pipeline: fines
     """
 
@@ -1529,13 +1556,32 @@ class FinesModule(dspy.Module):
         Args:
             sql_store: Fact store for the existing-fact check and the
                 infringement value.
-            chunk_repo: Chunk store offering ``select_regex_matches``.
+            chunk_repo: Chunk store offering ``select_regex_matches`` and
+                ``select_anchored_chunks``.
             extractor: The regular (hybrid, verified) fines extraction.
         """
         super().__init__()
         self.sql_store = sql_store
         self.chunk_repo = chunk_repo
         self.extractor = extractor
+
+    def _extract(self, params: FactExtractorParamVO) -> dspy.Prediction:
+        """Run the extraction with the article that imposes the fines.
+
+        Args:
+            params: Extraction parameters of ``fines``.
+
+        Returns:
+            dspy.Prediction: the extractor's prediction.
+        """
+        article = self.chunk_repo.select_anchored_chunks(
+            params.celex_id,
+            section_types=[SectionType.OPERATIVE],
+            anchor_regex=settings.FINE_ARTICLE_REGEX,
+            follow_regex=settings.FINE_AMOUNT_REGEX,
+            window=settings.FINE_ARTICLE_WINDOW,
+        )
+        return self.extractor(params=params, required_chunks=article)
 
     def _no_fine(self, params: FactExtractorParamVO, row: NoFineImposed) -> dspy.Prediction:
         """Wrap a no-fine row as the module's prediction.
@@ -1575,10 +1621,10 @@ class FinesModule(dspy.Module):
                 # A penalty is imposed despite no infringement finding (interim
                 # measures): the extraction decides, and an empty result stays
                 # "not found" since the text has fine wording.
-                return self.extractor(params=params)
+                return self._extract(params)
             return self._no_fine(params, NoFineImposed(basis=NoFineBasis.NO_INFRINGEMENT))
 
-        prediction = self.extractor(params=params)
+        prediction = self._extract(params)
         if not _items_are_na(prediction.output.items):
             return prediction
 
@@ -1808,7 +1854,7 @@ class FactContextModule(dspy.Module):
     def __init__(self, sql_store: SQLFactStore):
         super().__init__()
         self.sql_store = sql_store
-        self.extract = dspy.ChainOfThought(DependentFactExtractionSignature)
+        self.extract = dspy.ChainOfThought(DependentFactExtractionSignature, rationale_field_type=str)
 
     def _read_context_facts(
         self, params: FactExtractorParamVO
@@ -1967,7 +2013,7 @@ class FactDetailRetriever(dspy.Module):
         self.sql_store = sql_store
         self.keyword_search = keyword_search
         self.hybrid_search = hybrid_search
-        self.extract = dspy.ChainOfThought(EntityDetailExtractionSignature)
+        self.extract = dspy.ChainOfThought(EntityDetailExtractionSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Enrich every roster entity with the detail fields of ``output_schema``.
@@ -2215,7 +2261,7 @@ class FactComparisonModule(dspy.Module):
     def __init__(self, sql_store: SQLFactStore):
         super().__init__()
         self.sql_store = sql_store
-        self.compare = dspy.ChainOfThought(FactComparisonSignature)
+        self.compare = dspy.ChainOfThought(FactComparisonSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO):
         source = "comparison"
@@ -2325,7 +2371,7 @@ class NaceModule(dspy.Module):
         self.nace_tree = nace_tree
         self.ranker = ranker
         self.level = level
-        self.pick = dspy.ChainOfThought(NaceClassPickSignature)
+        self.pick = dspy.ChainOfThought(NaceClassPickSignature, rationale_field_type=str)
 
     def _latest(self, celex_id: str, fact_name: str) -> Any:
         """Return the latest stored row of *fact_name*, or None."""
@@ -2472,7 +2518,7 @@ class FactSummaryModule(dspy.Module):
         self.sql_store = sql_store
         self.lineage_repo = lineage_repo
         self.chunk_repo = chunk_repo
-        self.summarize = dspy.ChainOfThought(CaseSummarySignature)
+        self.summarize = dspy.ChainOfThought(CaseSummarySignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         """Return the stored summary when current, otherwise generate a new one.
@@ -2663,6 +2709,30 @@ class CelexCaseIdModule(dspy.Module):
         )
 
 
+_MISSING_VALUE = "NA"
+_DIGIT_GROUP = re.compile(r"\d(?:[\d.]*\d)?")
+
+
+def _letters_and_digits(text: str) -> str:
+    """Return the case-folded letters and digits of a text, without accents."""
+    decomposed = unicodedata.normalize("NFKD", text).casefold()
+    return "".join(char for char in decomposed if char.isalnum())
+
+
+def _wording_in_text(value: str, text: str) -> bool:
+    """Tell whether a value occurs in the text, ignoring case, accents and layout."""
+    return _letters_and_digits(value) in _letters_and_digits(text)
+
+
+def _number_in_text(case_id: str, text: str) -> bool:
+    """Tell whether every number of a case id occurs in the text.
+
+    Only the numbers are compared, because OCR often garbles the prefix.
+    """
+    numbers = _DIGIT_GROUP.findall(case_id) or [case_id]
+    return all(_wording_in_text(number, text) for number in numbers)
+
+
 class FactCaseTitleModule(dspy.Module):
     """
     Extracts the exact case ID and title from the first page of the document.
@@ -2715,6 +2785,12 @@ class FactCaseTitleModule(dspy.Module):
 
         case_id = extraction.output.case_id
         title = extraction.output.title
+        if case_id != _MISSING_VALUE and not _number_in_text(case_id, first_page.document):
+            logger.warning("%s: case number %r is not in the text, stored as NA", params.celex_id, case_id)
+            case_id = _MISSING_VALUE
+        if title != _MISSING_VALUE and not _wording_in_text(title, first_page.document):
+            logger.warning("%s: title %r is not in the text, stored as NA", params.celex_id, title)
+            title = _MISSING_VALUE
         if case_id or title:
             items = [{params.target_fact_name: (case_id, title)}]
 

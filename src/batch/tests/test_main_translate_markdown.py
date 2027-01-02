@@ -65,6 +65,8 @@ class MainTranslateMarkdownTest(unittest.TestCase):
         kwargs = self.mocks["TokenTargetMarkdownSplitter"].call_args.kwargs
         self.assertEqual(kwargs["chunk_size"], cli.settings.TRANSLATE_CHUNK_TOKENS)
         self.assertEqual(kwargs["separators"], cli.settings.TRANSLATE_SPLIT_SEPARATORS)
+        # The chunks are joined again: a repeated header row would be duplicated.
+        self.assertIs(kwargs["repeat_table_header"], False)
 
 
 if __name__ == "__main__":

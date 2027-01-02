@@ -134,7 +134,7 @@ class EnumerationFactModule(dspy.Module):
         self.sql_store = sql_store
         self.searcher = searcher
         self.extract = dspy.Predict(EntityExtractionSignature)
-        self.aggregate = dspy.ChainOfThought(EntityAggregationSignature)
+        self.aggregate = dspy.ChainOfThought(EntityAggregationSignature, rationale_field_type=str)
 
     def forward(self, params: FactExtractorParamVO) -> dspy.Prediction:
         prediction, _facts = _check_fact_exists(self.sql_store, params)

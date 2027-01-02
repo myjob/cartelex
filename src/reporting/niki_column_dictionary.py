@@ -99,6 +99,14 @@ DIAGNOSTIC_DOCS: dict[str, ColumnDoc] = {
     "reason": _doc("Computed", "Explanation of reason_code."),
 }
 
+# Human sheet columns reported under another header.
+HUMAN_ALIASES: dict[str, str] = {"Member_State_AG": "Member"}
+
+CONDUCT_FLAG_COLUMNS: tuple[str, ...] = (
+    "Horizontal", "Vertical", "Licensing", "JV", "Dominance", "Member_State_AG", "Procedural",
+)
+_CONDUCT_FLAG = ("Hand-entered: 1 = true, 0 = false. Several flags can be 1; 'Nature of Conduct' holds one "
+                 "value at most.")
 _FINE_UNIT = "As entered; currency not stated in the sheet."
 _HUMAN_NOTES: dict[str, str] = {
     "Points": "Hand count of the recitals; compare with recitals_max_clean.",
@@ -107,6 +115,7 @@ _HUMAN_NOTES: dict[str, str] = {
     "Fines": _FINE_UNIT + " Compare with the two sum_fines columns.",
     "nace_code": "Kept as text so that zeros survive.",
     "nace": "Kept as text so that zeros survive.",
+    **dict.fromkeys(CONDUCT_FLAG_COLUMNS, _CONDUCT_FLAG),
 }
 
 
@@ -120,8 +129,12 @@ def human_doc(original: str, reported: str) -> ColumnDoc:
     Returns:
         The description.
     """
-    renamed = "" if original == reported else (
-        f" Renamed from '{original}': Excel does not accept two headers that differ only in case.")
+    if original == reported:
+        renamed = ""
+    elif HUMAN_ALIASES.get(original) == reported:
+        renamed = f" Renamed from '{original}'."
+    else:
+        renamed = f" Renamed from '{original}': Excel does not accept two headers that differ only in case."
     return ColumnDoc(
         source=f"Human case sheet, column '{original}'",
         function="Copied; joined on decision_id = celex." + renamed,

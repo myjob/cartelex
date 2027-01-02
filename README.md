@@ -620,6 +620,7 @@ Notes and options are in [docs/ci-cd/CICD.md](docs/ci-cd/CICD.md).
 | Backend restart-loops with `ConnectionError` to huggingface.co at import | FlashRank's first download needs egress and ignores `HF_HUB_OFFLINE`. Build with `PREFETCH_FLASHRANK=true`, or seed the `hf_cache` volume once from a host with egress (see Deployment). |
 | Backend authenticates as the Postgres superuser | A global `POSTGRES_PASSWORD` export is winning. Use `CELEX_DB_PASSWORD` in `./.env`. |
 | Port 5433 / 3000 / 7777 already in use | Override `OI_DSPY_PORT` or `OPEN_WEBUI_PORT` in `./.env`, or edit the port mapping. |
+| MD/PDF links in the chat open `localhost` or an old address | The backend looks up the host's LAN address at container start: run `docker compose restart celex-facts-backend-oi_dspy`. Behind a reverse proxy or on Docker Desktop, set `OI_DSPY_PUBLIC_HOST` in `./.env` and recreate the container. |
 | Ollama calls time out | Raise `OLLAMA_TIMEOUT` (default 150 s), or lower `OLLAMA_LLM_INFERENCE_TOKEN_LIMIT` for long decisions. |
 | A fact is never extracted | Check `run_state_active` and the `condition` expression in `FACT_EXTRACTOR.yaml`; a false predecessor condition skips the fact silently. |
 | Facts exist but re-runs do nothing | Extraction is idempotent per fact. Pass `--overwrite`, or set `force_override: true` for that fact. |

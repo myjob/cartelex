@@ -941,6 +941,78 @@ class ChunkRepository:
             rows = conn.execute(sql, {"regex": regex, "celex_id": celex_id}).fetchall()
         return [str(row[0]) for row in rows if row[0] is not None]
 
+    def select_anchored_chunks(
+        self,
+        celex_id: str,
+        section_types: List[str],
+        anchor_regex: str,
+        follow_regex: str,
+        window: int,
+    ) -> List[ChunkVo]:
+        """Return the chunks that match a regex and the related ones after them.
+
+        Finds a passage by its wording instead of its rank, e.g. the operative
+        article that imposes the fines together with its list of amounts.
+
+        Parameters
+        ----------
+        celex_id:
+            The document identifier.
+        section_types:
+            Section types to read (``SectionType`` values or plain strings).
+        anchor_regex:
+            PostgreSQL-style regular expression the first chunk matches.
+        follow_regex:
+            Regular expression a later chunk must match to belong to it.
+        window:
+            Largest ``doc_pos`` distance of a later chunk from an anchor; 0
+            returns the anchors only.
+
+        Returns
+        -------
+        List[ChunkVo]
+            Distinct chunks with ``origin="pgvector_anchor"`` and
+            ``similarity=0.0``, ordered by ``doc_pos``. Empty without an anchor.
+        """
+        section_clause, section_params = self._section_type_clause(section_types)
+        sql = text(f"""
+            WITH scoped AS (
+                SELECT id, document, doc_pos, section_type,
+                       document ~ :anchor_regex AS is_anchor
+                  FROM celex_facts.{self.embedding_table}
+                 WHERE celex_id = :celex_id{section_clause}
+            )
+            SELECT s.id, s.document, s.doc_pos, s.section_type
+              FROM scoped s
+             WHERE s.is_anchor
+                OR (s.document ~ :follow_regex AND EXISTS (
+                       SELECT 1 FROM scoped a
+                        WHERE a.is_anchor
+                          AND s.doc_pos > a.doc_pos
+                          AND s.doc_pos <= a.doc_pos + :window))
+             ORDER BY s.doc_pos
+        """)
+        with self.engine.connect() as conn:
+            rows = conn.execute(sql, {
+                "celex_id": celex_id,
+                "anchor_regex": anchor_regex,
+                "follow_regex": follow_regex,
+                "window": window,
+                **section_params,
+            }).fetchall()
+        return [
+            ChunkVo(
+                id=str(row[0]),
+                celex_id=celex_id,
+                chunk=row[1],
+                origin="pgvector_anchor",
+                similarity=0.0,
+                doc_pos=int(row[2]),
+                section_type=row[3],
+            )
+            for row in rows
+        ]
+
     # ------------------------------------------------------------------
     # Positional retrieval (first / closing chunks)
     # ------------------------------------------------------------------

@@ -1,3 +1,148 @@
+# v0.2.5 — Whole tables, HTML sources and a build without LangChain
+
+**Period:** 2026-12-31 (v0.2.4) to 2027-01-02
+**Scope:** 12 commits, 140 files changed (+13.7k / -1.0k lines, of which about 8.3k are report and benchmark exports)
+
+v0.2.4 added the report route and the least-privilege database roles. This
+release works on the input side. Tables are no longer cut in the middle when
+a decision is chunked, decisions without a PDF are read from their EUR-Lex
+HTML version, and the `fines` extraction always sees the article that imposes
+the fines. LangChain is gone, and two packages with critical security alerts
+are updated or removed. Docker images no longer contain your `.env` file:
+**do not push or share a backend image built with an earlier version.**
+
+---
+
+## Highlights
+
+- **Secrets stay out of the images**: `config_main/.env` used to be copied
+  into every locally built backend image. It is now excluded, and Docker
+  Compose passes it at run time.
+- **8 critical Dependabot alerts fixed**: `pyarrow` moves to 26.0.1, and
+  `orjson`, which has no fixed release, is removed
+- **LangChain replaced by in-house code**, which removes 17 packages from the
+  lock files. Chunks were identical on all 1,846 Markdown files.
+- **Tables stay whole**: a table that fits in a chunk is never cut. A larger
+  one is cut between rows, with the header row repeated.
+- **`fines` always gets the operative article**, even when the search ranks it
+  out
+- **HTML fallback**: a decision without any PDF uses its EUR-Lex HTML version
+- **Ingestion container**: the batch programs can run from Docker Compose
+
+---
+
+## New features
+
+### Download, conversion and chunking
+
+- **HTML sources**: the downloader picks the EUR-Lex HTML version when a
+  decision has no PDF, by the same language rules. It never replaces a PDF.
+  `Main_convert_pdf_markdown` converts it in-process, so a queue of HTML files
+  alone needs no MinerU server. Two decisions were added this way:
+  CELEX-31997D0114 and CELEX-31985D0276. See
+  [Design Downloader](docs/Design%20Downloader.md).
+- **Table-aware chunking** (`pipelines/utils/markdown_tables.py`) for pipe and
+  HTML tables. Before, 554 of 1,642 measured tables were cut across chunks and
+  the later parts lost their column headers. Translation also cuts only
+  between rows, but does not repeat the header, because its chunks are joined
+  again. See [Design Mineru PDF 2 MD](docs/Design%20Mineru%20PDF%202%20MD.md).
+- **Page stamps are no longer headings**: a heading that repeats at least 10
+  times across most of a document, such as `RESTREINT UE`, becomes plain text.
+  This changes 3 of 788 decisions.
+
+### Facts
+
+| Fact | Pipeline | What it does |
+|---|---|---|
+| `fines` | `fines` | The operative chunks that impose the fines are added when the search left them out. This changes the prompt of 8 of 284 fining decisions. |
+| `case_title` | unchanged | The prompt no longer contains examples, which had been copied into 14 decisions. A title or case number that is not in the first chunk is stored as `NA`. |
+| `OECD_sub_sector_manufacturing` | `fact_context` | One of five manufacturing sub-sectors, asked only when `OECD_sector` is manufacturing. Ships with `run_state_active: false` and is not yet extracted. |
+
+### Docker
+
+- **`celex-facts-ingestion`**: runs the `batch.Main_*` programs as a container
+  that exits when done. It needs linux/amd64 with an NVIDIA GPU and has its own
+  Compose profile, so `docker compose up` does not start it:
+  `docker compose run --rm celex-facts-ingestion batch.Main_Main_Pipeline --dry-run`
+- **Open WebUI** is pinned in `Dockerfile-celex-facts-webui` and moves from
+  v0.11.1 to v0.14.3
+- **Links in chat answers work from other computers**: the backend looks up
+  the host's LAN address at each start instead of using `localhost`. Set
+  `OI_DSPY_PUBLIC_HOST` behind a reverse proxy or on Docker Desktop.
+
+### Reporting and tools
+
+- **The Niki report is now published** in `reports/`, next to the standard and
+  eddy reports. It also shows the seven conduct flags of the case sheet,
+  because `Nature of Conduct` is empty for decisions with several natures.
+- **`batch.Main_benchmark_llm`** compares a candidate LLM with the stored
+  facts, without writing to the database. First result:
+  `qwen4-opencode:128k` is as accurate as `qwen3-coder:30b` (81.2% and 80.3%
+  agreement with the human index, no significant difference) and repeats its
+  own answer more often (96.7% against 86.0%). The default model is unchanged.
+
+---
+
+## Fixes
+
+- `fines` re-extracted for 38344_5856_3 and 39092_7226_4, which held
+  percentages or companies without amounts
+- `case_title` and `case_summary` re-extracted for the decisions with copied
+  titles. The NACE codes were redone as well and changed in four of them.
+- The duplicate decision CELEX-32002D0758(01) is removed
+- DeepSeek ignored the output limit under the name DSPy 3.5 uses; it now also
+  receives `max_tokens`
+- The translator recognises connection errors that DSPy wraps in its own type
+
+---
+
+## Breaking changes
+
+- **Docker Compose needs `config_main/.env`**. The backend and ingestion
+  services read `DEEPSEEK_API_KEY` and `opencorporates_api_token` from it
+  through `env_file`. Values under `environment:` still win.
+- **DSPy 3.5** (`dspy[litellm]>=3.5.1,<3.6`): `max_retries` is rejected, use
+  `num_retries`. The project sets the former prompt format explicitly. Your
+  own scripts should use `create_lm` and `dspy.ChatAdapter()` to match it.
+- **LangChain is no longer installed**. `CelexPGVector` only writes; its
+  search, filter and async methods are gone. Use `HybridSearch` to query.
+
+## Upgrade notes
+
+1. **Back up the `open-webui` volume** before you start the new version. It
+   migrates its database, and v0.11.1 cannot read it afterwards.
+2. **Reinstall the dependencies** from the lock file you use, best into a
+   fresh `.venv`, so that the removed packages are really gone.
+3. **Rebuild the images** with
+   `docker compose up -d --no-deps --build celex-facts-backend-oi_dspy open-webui`.
+4. **Delete old backend images**, which contain `config_main/.env`. If one was
+   ever pushed or shared, replace the keys and passwords in that file.
+5. **For the ingestion container**, create `logs/ingestion` first, owned by
+   uid 1000. Otherwise Docker creates it as root.
+
+There are no database migrations, and the stored corpus does not have to be
+chunked or embedded again.
+
+New settings, all with defaults: `DOWNLOAD_CELLAR_ACCEPT_HTML`,
+`FINE_ARTICLE_REGEX`, `FINE_AMOUNT_REGEX`, `FINE_ARTICLE_WINDOW`, and
+`OI_DSPY_PUBLIC_HOST` for Docker Compose.
+
+## Known limitations
+
+- The table rules apply to newly ingested decisions. 220 of the 788 stored
+  decisions still have at least one cut table; two pilots showed no measurable
+  gain in the extracted facts from chunking them again (#297).
+- In the two re-extracted `fines` decisions some amounts are assigned to the
+  wrong company, mostly where the PDF table is garbled. Their `case_summary`
+  still says that there are no fines.
+- The HTML source of CELEX-31997D0114 lacks one table. The gap is marked in
+  the Markdown.
+- `case_commissioner` can still hold a filler, a title or a name that is not
+  in the text (#394)
+- The limitations of `report_route` listed under v0.2.4 are still open
+
+---
+
 # v0.2.4 — Report route, least-privilege database roles and explicit no-fine values
 
 **Period:** 2026-12-02 (v0.2.3) to 2026-12-31

@@ -45,7 +45,7 @@ classifiers = [
 # packages that only the cu130 build pulls in.
 dependencies = [
     # --- LLM / extraction ---------------------------------------------------
-    "dspy>=3.1.3,<4",
+    "dspy[litellm]>=3.5.1,<3.6",
     "flashrank>=0.2.10,<0.3",
     "ollama>=0.6.1,<0.7",
     "tiktoken>=0.12,<0.13",
@@ -55,11 +55,6 @@ dependencies = [
     # this tree). A lock compiled with *no* extra therefore has no torch at all,
     # which is what the oi_dspy chat image installs: it runs the FlashRank
     # backend, whose whole runtime is onnxruntime + tokenizers.
-
-    # --- LangChain (only the three sub-packages that are actually imported) --
-    "langchain-core>=1.2.5,<2",
-    "langchain-postgres>=0.0.16,<0.1",
-    "langchain-text-splitters>=1.1,<2",
 
     # --- Database -----------------------------------------------------------
     "pgvector>=0.3.6,<0.4",
@@ -80,7 +75,7 @@ dependencies = [
     "numpy>=2.4,<3",
     "openpyxl>=3.1.5,<4",
     "polars>=1.39,<2",
-    "pyarrow>=25.0,<26",
+    "pyarrow>=26.0.1,<27",
 
     # --- Web service (uvicorn is not imported; it is the Dockerfile CMD) -----
     "fastapi>=0.136,<1",

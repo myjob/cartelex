@@ -1,4 +1,4 @@
-"""Route EUR-Lex PDF URLs to the Publications Office Cellar REST API.
+"""Route EUR-Lex PDF and HTML URLs to the Publications Office Cellar REST API.
 
 The EUR-Lex website answers automated PDF requests with a bot check (202,
 empty ``text/html``). The sanctioned machine route to the same documents is
@@ -8,7 +8,7 @@ and ``Accept-Language`` carries the language of the EUR-Lex URL. A work that
 has no expression in that language answers 404 with a "does not hold a
 content datastream of the requested type" body (see ``is_missing_datastream``).
 
-Only EUR-Lex ``/legal-content/<LL>/TXT/PDF/?uri=CELEX:<number>`` URLs are
+Only EUR-Lex ``/legal-content/<LL>/TXT/(PDF|HTML)/?uri=CELEX:<number>`` URLs are
 routed; every other URL is fetched as given.
 """
 
@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from config.settings import settings
 
 EURLEX_HOST = "eur-lex.europa.eu"
-_PDF_PATH = re.compile(r"^/legal-content/([A-Za-z]{2})/TXT/PDF/?$")
+_TEXT_PATH = re.compile(r"^/legal-content/([A-Za-z]{2})/TXT/(PDF|HTML)/?$")
 _CELEX_PREFIX = "CELEX:"
 # A CELEX number as it may appear in the Cellar path: alphanumerics plus an
 # optional "(NN)" suffix. Anything else (path, query or fragment characters
@@ -30,7 +30,7 @@ _MISSING_DATASTREAM = b"does not hold a content datastream"
 
 
 class CellarRequest(BaseModel):
-    """The Cellar request replacing one EUR-Lex PDF URL."""
+    """The Cellar request replacing one EUR-Lex PDF or HTML URL."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -40,14 +40,14 @@ class CellarRequest(BaseModel):
 
 
 def cellar_request_for(url: str) -> CellarRequest | None:
-    """Return the Cellar request for an EUR-Lex PDF URL, if it is one.
+    """Return the Cellar request for an EUR-Lex PDF or HTML URL, if it is one.
 
     Args:
         url: Candidate source URL.
 
     Returns:
         The Cellar request, or None when ``url`` is not an EUR-Lex
-        ``/legal-content/<LL>/TXT/PDF/`` URL carrying ``uri=CELEX:<number>``
+        ``/legal-content/<LL>/TXT/(PDF|HTML)/`` URL carrying ``uri=CELEX:<number>``
         with a well-formed CELEX number (upper-cased; ``(NN)`` suffix allowed).
     """
     try:
@@ -56,7 +56,7 @@ def cellar_request_for(url: str) -> CellarRequest | None:
         return None
     if (parts.hostname or "").lower() != EURLEX_HOST:
         return None
-    match = _PDF_PATH.match(parts.path)
+    match = _TEXT_PATH.match(parts.path)
     if match is None:
         return None
     uris = parse_qs(parts.query).get("uri", [])
@@ -70,7 +70,8 @@ def cellar_request_for(url: str) -> CellarRequest | None:
         return None
     return CellarRequest(
         url=f"{settings.DOWNLOAD_CELLAR_BASE_URL}{celex}",
-        headers={"Accept": settings.DOWNLOAD_CELLAR_ACCEPT,
+        headers={"Accept": (settings.DOWNLOAD_CELLAR_ACCEPT if match.group(2) == "PDF"
+                            else settings.DOWNLOAD_CELLAR_ACCEPT_HTML),
                  "Accept-Language": match.group(1).lower()},
     )
 

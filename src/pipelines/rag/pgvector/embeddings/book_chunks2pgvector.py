@@ -1,6 +1,6 @@
 import logging
 import hashlib
-from langchain_core.documents import Document
+from pipelines.utils.rag_types import Document
 from pipelines.rag.pgvector.embeddings.book_tree import BookNode, InfringementTreeBuilder
 from pipelines.rag.pgvector.embeddings.celex_chunks2pgvector import MarkdownIngestorBase
 from pipelines.rag.pgvector.celex_pgvector import CelexPGVectorPgBookQwen3

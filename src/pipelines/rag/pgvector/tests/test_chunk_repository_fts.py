@@ -15,6 +15,7 @@ lookup.
 
 import unittest
 
+from config.settings import settings
 from pipelines.rag.pgvector.chunk_repository import ChunkRepository
 
 # Known fixtures in the corpus.
@@ -70,6 +71,20 @@ class TestChunkRepositoryFts(unittest.TestCase):
             _LENIENCY_ABSENT, "leniency case", hits=5, use_or=False
         )
         self.assertEqual(hits, [], "AND existence check must not match on 'case' alone")
+
+    def test_anchored_chunks_return_the_article_with_the_fines(self) -> None:
+        """The operative article and the amounts after it, without the chunk lacking any."""
+        kwargs = dict(
+            section_types=["operative"], anchor_regex=settings.FINE_ARTICLE_REGEX,
+            follow_regex=settings.FINE_AMOUNT_REGEX)
+        chunks = self.repo.select_anchored_chunks("38344_5856_3", window=8, **kwargs)
+        self.assertIn("the following fines are imposed", chunks[0].chunk)
+        self.assertTrue(any("EUR 12 590 000" in c.chunk for c in chunks))
+        self.assertTrue(all(c.section_type == "operative" for c in chunks))
+        positions = [c.doc_pos for c in chunks]
+        self.assertEqual(positions, sorted(set(positions)))
+        anchors = self.repo.select_anchored_chunks("38344_5856_3", window=0, **kwargs)
+        self.assertLess(len(anchors), len(chunks))
 
     def test_trigram_accent_insensitive_lookup(self) -> None:
         """Trigram lookup returns accent-folded matches with word_similarity scores."""

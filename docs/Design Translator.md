@@ -61,7 +61,7 @@ Modules:
 | `src/pipelines/download/descriptor_store.py`             | `translation_entry` / `set_translation` (replayed if the master file changed on disk)                     |
 | `src/pipelines/utils/TokenSizeTargetMarkdownSplitter.py` | optional `separators` for the oversized-block fallback                                                    |
 
-**Chunking.** The splitter keeps header context and merges small sections. A single block larger than the chunk size falls back to a recursive split; the translator passes paragraph, line, `". "`, `"; "`, `": "` before space and character, with the separator kept at the chunk end, so cuts land between sentences. Ingestion keeps LangChain's default separators.
+**Chunking.** The splitter keeps header context and merges small sections. A single block larger than the chunk size falls back to a recursive split; the translator passes paragraph, line, `". "`, `"; "`, `": "` before space and character, with the separator kept at the chunk end, so cuts land between sentences. Ingestion keeps the default separators. A table that fits in a chunk is never cut, and a larger one is cut only between rows. Ingestion repeats the header row in every part; the translator does not, because its chunks are joined into one document again.
 
 **LLM answer shape.** The signature's output is the pydantic `TranslatedChunk`. When the model replies with bare Markdown instead of the JSON object (seen on `qwen3-coder:30b`), DSPy hands back the string; a `model_validator(mode="before")` accepts it (and a JSON string) as the `markdown` field.
 

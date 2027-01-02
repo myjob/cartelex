@@ -28,16 +28,24 @@ class MainConvertPdfMarkdownTest(unittest.TestCase):
         self.engine = self.mocks["make_engine"].return_value
         self.repo = self.mocks["ConversionRepository"].return_value
         self.orchestrator = self.mocks["ConversionOrchestrator"].return_value
-        self.repo.queue.return_value = [MagicMock()]
+        self.repo.queue.return_value = [MagicMock(is_html=False)]
         self.orchestrator.run.return_value = ConversionSummary(
             counts={"converted": 1}, failure_reasons={}, aborted=False)
 
     def test_preflight_failure_exits_2(self) -> None:
         self.client.preflight.side_effect = MineruUnavailable("down")
         self.assertEqual(cli.main([]), 2)
-        self.repo.queue.assert_not_called()
+        self.orchestrator.run.assert_not_called()
         self.client.close.assert_called_once()
         self.engine.dispose.assert_called_once()
+
+    def test_html_only_queue_needs_no_mineru(self) -> None:
+        """HTML is converted in-process, so a stopped server does not matter."""
+        self.client.preflight.side_effect = MineruUnavailable("down")
+        self.repo.queue.return_value = [MagicMock(is_html=True)]
+        self.assertEqual(cli.main([]), 0)
+        self.repo.queue.return_value = [MagicMock(is_html=True), MagicMock(is_html=False)]
+        self.assertEqual(cli.main([]), 2)
 
     def test_repository_not_ready_exits_2(self) -> None:
         self.repo.probe.side_effect = ConversionNotReady("apply migration")

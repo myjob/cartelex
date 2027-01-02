@@ -12,7 +12,6 @@ injected) and shared across all registered tool methods.
 
 from config.settings import settings
 import json
-from pipelines.rag.pgvector.celex_pgvector import CelexPGVectorPgQwen
 from typing import Any, Optional, Tuple, List
 from extract.rag.models.chunk_vo import ChunkVo, FactSearchResult
 from pipelines.rag.pgvector.fact_repository import FactRepository
@@ -35,7 +34,6 @@ class CelexDatabaseToolkit():
     def __init__(
         self,
         db_url: str = settings.DATABASE_URL,
-        collection_name: str = settings.COLLECTION_NAME,
         embedding_model: str = settings.EMBEDDING_MODEL_qwen3,
         fact_repo: Optional[FactRepository] = None,
     ):
@@ -50,13 +48,6 @@ class CelexDatabaseToolkit():
         # --- Embedding provider (Qwen3 is the only one) ---
         self.embeddings = Qwen3OllamaEmbeddings()
         self.query_cache_table = "query_embeddings_qwen"
-        self.vector_store = CelexPGVectorPgQwen(
-            embeddings=self.embeddings,
-            collection_name=collection_name,
-            connection=db_url,
-            use_jsonb=True,
-            engine_args={"connect_args": {"options": "-csearch_path=celex_facts,public"}},
-        )
 
         # --- Repository layer (Phase 2 consolidation) ---
         self.chunk_repo = ChunkRepository(db_url=db_url, embedding_table=self.embedding_table)

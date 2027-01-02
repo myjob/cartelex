@@ -4,8 +4,7 @@ import tiktoken
 import hashlib
 from typing import List, Tuple
 from sqlalchemy import text
-from langchain_core.documents import Document
-from langchain_core.embeddings import Embeddings
+from pipelines.utils.rag_types import Document, Embeddings
 from pipelines.utils.TokenSizeTargetMarkdownSplitter import TokenTargetMarkdownSplitter
 from pipelines.rag.pgvector.celex_pgvector import CelexPGVector, CelexPGVectorPgQwen
 from pipelines.rag.pgvector.vector_config import (
@@ -26,11 +25,11 @@ class MarkdownIngestorBase:
     source (``celex_id`` for decisions, ``book_name`` for the book) and the
     table the verification counts read; they add their own persist step. The
     embedding provider is injected at construction time, making the ingestor
-    provider-agnostic. Pass any LangChain-compatible ``Embeddings`` instance --
+    provider-agnostic. Pass any ``Embeddings`` implementation --
     ``Qwen3OllamaEmbeddings`` is the canonical one.
 
     Args:
-        embeddings: A LangChain ``Embeddings`` implementation used to embed
+        embeddings: An ``Embeddings`` implementation used to embed
             document chunks before storage.
         db_url: SQLAlchemy connection string. Defaults to ``DATABASE_URL``
             from ``vector_config``.
@@ -68,7 +67,6 @@ class MarkdownIngestorBase:
             embeddings=self.embeddings,
             collection_name=self.collection_name,
             connection=self.db_url,
-            use_jsonb=True,
             engine_args={"connect_args": {"options": f"-csearch_path={SEARCH_PATH}"}},
         )
 
@@ -236,16 +234,16 @@ class CelexMarkdownIngestor(MarkdownIngestorBase):
             document_id: The decision's source document, recorded on every
                 new chunk; None writes NULL.
         """
-        chunks_of_langchain_doc, doc_total_tokens = self._split_markdown(md_file)
-        if not chunks_of_langchain_doc:
+        chunks, doc_total_tokens = self._split_markdown(md_file)
+        if not chunks:
             logger.warning("No chunks created for %s", md_file)
             return
 
         chunk_token_sum = self._persist_md_chunks(
-            celex_id, md_file, chunks_of_langchain_doc, doc_total_tokens, document_id
+            celex_id, md_file, chunks, doc_total_tokens, document_id
         )
         self._verify_load_by_token_count(celex_id, chunk_token_sum)
-        self._verify_load_by_chunk_count(celex_id, len(chunks_of_langchain_doc))
+        self._verify_load_by_chunk_count(celex_id, len(chunks))
 
 
 if __name__ == "__main__":

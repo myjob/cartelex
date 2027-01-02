@@ -108,7 +108,7 @@ def thinking_kwargs(model_name: str, mode: str | None = None) -> dict[str, Any]:
 
     Args:
         model_name: The ``dspy.LM`` model name the kwargs will be passed with,
-            including its provider prefix (for example ``"openai/qwen3:32b"``).
+            including its provider prefix (for example ``"openai/qwen4-opencode:128k"``).
         mode: Explicit mode, or ``None`` to read ``settings.LLM_THINKING_MODE``.
 
     Returns:

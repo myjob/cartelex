@@ -730,6 +730,34 @@ class OrchestratorTest(unittest.TestCase):
         self.assertEqual(summary.outcomes[Outcome.NO_PDF_SOURCE], 1)
         self.assertEqual(summary.exit_code, 0)
 
+    def _html_decision(self) -> DecisionRequest:
+        """Build a CELEX decision whose only candidate is the EUR-Lex HTML."""
+        url = EURLEX_EN.replace("/PDF/", "/HTML/")
+        self.fetcher.bodies[url] = b"<!DOCTYPE html><html><body>text</body></html>"
+        return _decision(SELECTED_ID, [_candidate(url, "EN", "eur-lex", "html")],
+                         celex_number=CELEX)
+
+    def test_html_only_decision_is_stored_as_html_source(self) -> None:
+        """Without a PDF the HTML is downloaded, registered and put in the master."""
+        self._run([self._html_decision()])
+        path = self.docs / SELECTED_ID / f"{SELECTED_ID}.html"
+        self.assertTrue(path.exists())
+        self.assertEqual(self._audit_outcomes(), [(f"{SELECTED_DOC}_html", Outcome.DOWNLOADED)])
+        self.assertEqual(self.log.of("store_upsert")[0][3:], (str(path), "en"))
+        self.store.keys.add(SELECTED_ID)
+        self.store.local[SELECTED_ID] = str(path)
+        self.log.calls.clear()
+        self._run([self._html_decision()])
+        self.assertEqual(self.log.of("fetch"), [])
+
+    def test_html_never_replaces_a_pdf_of_the_master(self) -> None:
+        """A master entry with a PDF keeps it when the loader lists only HTML."""
+        self.store.keys.add(SELECTED_ID)
+        self.store.local[SELECTED_ID] = str(self._selected_path())
+        self._run([self._html_decision()])
+        self.assertEqual(self.log.of("fetch"), [])
+        self.assertIn(Outcome.NO_PDF_SOURCE, [outcome for _, outcome in self._audit_outcomes()])
+
     def test_same_decision_id_collision_gets_suffix(self) -> None:
         """Second decision with the same id gets _2 and a review reason."""
         first = _decision(DEC_ID, [_candidate(EC_PDF_1)], row=1)

@@ -22,13 +22,13 @@ class TestFactComparisonModuleIntegration(unittest.TestCase):
         # 2. Init LLM
         model_name = f"openai/{settings.LLM_MODEL_ID}"
         lm = dspy.LM(
-            model_name,
+            model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=True,
             **thinking_kwargs(model_name),
         )
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
 
         # 3. Target setup
         cls.celex_id = "CELEX-31975D0358"

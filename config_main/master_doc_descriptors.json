@@ -17931,22 +17931,6 @@
             },
             "case_ids": []
         },
-        "CELEX-32002D0758(01)": {
-            "local_file_pdf": "~/a/celex_docs/CELEX-32002D0758(01)/CELEX-32002D0758(01).pdf",
-            "CELEX": "CELEX-32002D0758(01)",
-            "webDocDescriptor": {
-                "celex": "CELEX-32002D0758",
-                "case": "36264",
-                "url_pdf": "https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX:32002D0758(01)",
-                "url_html": "2001",
-                "year": "Mercedes Benz/ Daimler Chrysler",
-                "comment": "TEC",
-                "title": "81",
-                "decision_date": "",
-                "firms": "Sale of motor vehicles",
-                "nace": "G.45.1"
-            }
-        },
         "38477_19_3": {
             "txt_md_file": "~/a/celex_docs/38477_19_3/auto/38477_19_3.md",
             "local_file_pdf": "~/a/celex_docs/38477_19_3/38477_19_3.pdf",
@@ -19276,6 +19260,78 @@
                 "decision_date": "2025-10-14",
                 "firms": "",
                 "nace": ""
+            }
+        },
+        "CELEX-31997D0114": {
+            "CELEX": "CELEX-31997D0114",
+            "local_file_pdf": "~/a/celex_docs/CELEX-31997D0114/CELEX-31997D0114.html",
+            "local_file_html": "~/a/celex_docs/CELEX-31997D0114/CELEX-31997D0114.html",
+            "txt_md_file": "~/a/celex_docs/CELEX-31997D0114/mineru/CELEX-31997D0114.md",
+            "mineru_flag": true,
+            "language_init": "en",
+            "language_translated": "NA",
+            "case_ids": [],
+            "webDocDescriptor": {
+                "case": "",
+                "url_pdf": "",
+                "url_html": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31997D0114",
+                "year": "",
+                "text": "",
+                "comment": "",
+                "title": "Telecom Eireann",
+                "decision_date": "1996-11-27",
+                "firms": "",
+                "nace": "",
+                "manifest_row_id": "commission_2026",
+                "candidate_to_merge": "2026",
+                "source": "com_manual",
+                "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31997D0114",
+                "download_status": "downloaded",
+                "processing_status": "success",
+                "raw_path": "data/raw/com_manual/files/31997D0114.html",
+                "file_format": "html",
+                "text_path": "data/processed/com_manual/text/31997D0114.txt",
+                "gemma_input_strategy": "head_15k_tail_10k",
+                "gemma_document_dates": "1996-11-27",
+                "gemma_celex": "31997D0114",
+                "gemma_published_decision_references": "97/114/EC",
+                "merged_file_count": "1"
+            }
+        },
+        "CELEX-31985D0276": {
+            "CELEX": "CELEX-31985D0276",
+            "local_file_pdf": "~/a/celex_docs/CELEX-31985D0276/CELEX-31985D0276.html",
+            "local_file_html": "~/a/celex_docs/CELEX-31985D0276/CELEX-31985D0276.html",
+            "txt_md_file": "~/a/celex_docs/CELEX-31985D0276/mineru/CELEX-31985D0276.md",
+            "mineru_flag": true,
+            "language_init": "en",
+            "language_translated": "NA",
+            "case_ids": [],
+            "webDocDescriptor": {
+                "case": "",
+                "url_pdf": "",
+                "url_html": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31985D0276",
+                "year": "",
+                "text": "",
+                "comment": "",
+                "title": "Greek Insurance",
+                "decision_date": "1985-04-24",
+                "firms": "",
+                "nace": "",
+                "manifest_row_id": "commission_1058",
+                "candidate_to_merge": "1058",
+                "source": "com_manual",
+                "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31985D0276",
+                "download_status": "downloaded",
+                "processing_status": "success",
+                "raw_path": "data/raw/com_manual/files/31985D0276.html",
+                "file_format": "html",
+                "text_path": "data/processed/com_manual/text/31985D0276.txt",
+                "gemma_input_strategy": "full_under_25k",
+                "gemma_document_dates": "1985-04-24",
+                "gemma_celex": "31985D0276",
+                "gemma_published_decision_references": "85/276/EEC",
+                "merged_file_count": "1"
             }
         }
     }

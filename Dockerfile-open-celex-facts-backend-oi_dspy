@@ -19,8 +19,8 @@
 #     or UI_LLM_PROVIDER=deepseek with DEEPSEEK_API_KEY.
 #   - CELEX_DOCS_DIR mounted read-only so the /doc PDF+markdown viewer routes
 #     can serve the source documents (host dir from CELEX_DOCS_DIR in .env, mounted at /celex_docs).
-#   - config_main/.env is copied at build time when present; any variable set in
-#     the environment wins over it (settings.py loads dotenv non-overriding).
+#   - config_main/.env is never in the image (.dockerignore). Compose passes it
+#     with env_file; with plain `docker run` use --env-file.
 #   - No GPU. The default image has no torch, so the in-process reranker is
 #     FlashRank on CPU (onnxruntime) and settings.RERANKER_DEVICE is inert.
 #     A GPU is only relevant to a REQUIREMENTS_FILE=requirements.txt build,
@@ -117,12 +117,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home --uid 10001 celex
 
 # Application code and configuration (config_main holds FACT_EXTRACTOR.yaml,
-# logging_config.yaml, master_sheet.json and the optional .env).
+# logging_config.yaml and master_sheet.json).
 COPY src ./src
-# --chown is required, not cosmetic: COPY preserves the host file mode, and
-# config_main/.env is 0600, so a root-owned copy is unreadable to uid 10001 and
-# settings.py dies with "PermissionError: /app/config_main/.env" at import time.
-# Chowning rather than chmodding keeps the secret owner-only inside the image.
+# --chown is required, not cosmetic: COPY preserves the host file mode, so a
+# root-owned copy of an owner-only file is unreadable to uid 10001.
 COPY --chown=celex:celex config_main ./config_main
 
 

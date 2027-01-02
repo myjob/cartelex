@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from pipelines.download.identifiers import pdf_url_key
 from pipelines.download.local_pdf import markdown_path_for
 from pipelines.download.models import CandidateDocument, DecisionRequest
+from pipelines.download.selector import HTML_FORMAT
 
 logger = logging.getLogger(__name__)
 
@@ -396,13 +397,15 @@ class MasterDescriptorStore:
 
         Args:
             decision: Decision with loader meta.
-            document: Selected document (source of ``url_pdf``).
+            document: Selected document (source of ``url_pdf``, or of
+                ``url_html`` for an HTML document).
 
         Returns:
             Non-empty values only; unknown meta keys are included.
         """
         fixed: dict[str, str] = {
-            "url_pdf": document.source_url,
+            "url_html" if document.file_format.lower() == HTML_FORMAT else "url_pdf":
+                document.source_url,
             "title": decision.title,
             "firms": decision.parties,
             "decision_date": (
@@ -485,6 +488,8 @@ class MasterDescriptorStore:
             entry = {
                 "CELEX": key,
                 "local_file_pdf": str(local_file_pdf),
+                **({"local_file_html": str(local_file_pdf)}
+                   if document.file_format.lower() == HTML_FORMAT else {}),
                 "txt_md_file": self._txt_md_file(local_file_pdf),
                 "mineru_flag": False,
                 "language_init": (

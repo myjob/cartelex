@@ -6,9 +6,12 @@ strings (the server may add states).
 """
 
 from enum import StrEnum
+from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from pipelines.download.fetcher import HTML_SUFFIX
 
 
 class ConversionOutcome(StrEnum):
@@ -97,7 +100,7 @@ class ConversionItem(BaseModel):
     document_id: str = Field(description="Registry document id.")
     decision_id: str = Field(description="Decision the document belongs to.")
     is_source: bool = Field(description="True for the decision's source document.")
-    local_file_pdf: str = Field(description="Path of the PDF to convert.")
+    local_file_pdf: str = Field(description="Path of the stored PDF or HTML file to convert.")
     local_file_md: str | None = Field(
         default=None, description="Spec'd Markdown target path; None when unknown.")
     language: str | None = Field(
@@ -109,6 +112,11 @@ class ConversionItem(BaseModel):
     translated: bool = Field(
         default=False,
         description="Source row whose local_file_md is an English translation (decision language_translated = 'en').")
+
+    @property
+    def is_html(self) -> bool:
+        """Return True for an HTML file, which is converted without MinerU."""
+        return Path(self.local_file_pdf).suffix.lower() == HTML_SUFFIX
 
 
 class ConversionAuditRecord(BaseModel):

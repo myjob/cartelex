@@ -341,6 +341,20 @@ NACE:
     force_override: false
     run_state_active: false
 
+  OECD_sub_sector_manufacturing:
+    question: "Which economic sub sector of manufacturing is involved? Choose the most fitting out of the following list:\nfood and drink; \ntextile, leather, and paper; \nchemicals; \nplastics, rubber, and glass; \nmetal products and engineering (including cars and electronics)\nReply with exactly one entry of this list, copied verbatim."
+    output_schema: ""
+    output_type: str
+    predecessors: ["OECD_sector", "products"]
+    # Optional input: an absent or NA company list must not skip the fact.
+    context_facts: ["companies_investigated"]
+    # Refines OECD_sector; other sectors have no sub-sector, so no row is stored.
+    # as_lower: stored sector values vary in casing.
+    condition: "'manufacturing' in OECD_sector.as_lower"
+    pipeline: fact_context
+    force_override: false
+    run_state_active: false
+
 Market:
   market_turbulence:
     question: list market turbulence and uncertainties, if mentioned in the document. This includes any references to market volatility, economic instability, or other factors that could impact the competitive landscape. reply with "NA" if no market turbulence or uncertainties are mentioned.

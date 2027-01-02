@@ -43,11 +43,10 @@ class CellarRequestTests(unittest.TestCase):
         self.assertEqual(suffixed.headers["Accept-Language"], "en")
 
     def test_other_urls_are_not_routed(self) -> None:
-        """Non-EUR-Lex, EUR-Lex HTML and URLs without a CELEX stay as they are."""
+        """Non-EUR-Lex URLs and URLs without a CELEX stay as they are."""
         for url in (
             "https://ec.europa.eu/competition/antitrust/cases/dec_docs/36623/36623_338_1.pdf",
             "https://db-comp.eu/document_1754.download",
-            "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31988D0172",
             "https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ:C:2020:001:FULL",
             "https://eur-lex.europa.eu/LexUriServ/LexUriServ.do?uri=CELEX:31988D0172",
             "not a url",
@@ -78,6 +77,19 @@ class CellarRequestTests(unittest.TestCase):
         ))
         self.assertFalse(is_missing_datastream(b"<html>Not Found</html>"))
         self.assertFalse(is_missing_datastream(b""))
+
+
+class CellarHtmlTest(unittest.TestCase):
+    """The HTML version is routed with its own Accept header."""
+
+    def test_html_url_asks_for_html(self) -> None:
+        """Same resource as the PDF, other content type."""
+        request = cellar_request_for(
+            "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:31997D0114")
+        self.assertTrue(request.url.endswith("/31997D0114"))
+        self.assertIn("text/html", request.headers["Accept"])
+        self.assertNotIn("pdf", request.headers["Accept"])
+        self.assertEqual(request.headers["Accept-Language"], "en")
 
 
 if __name__ == "__main__":

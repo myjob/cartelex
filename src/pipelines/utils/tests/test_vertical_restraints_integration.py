@@ -12,7 +12,7 @@ settings.SMALL_DOC_CONTEXT_TOKEN_LIMIT and the fact is not section-scoped
 section_scope, so the bypass is the expected leg here; the assertions accept
 either live leg and reject the cached ('facts') and empty ('none') ones.
 
-Compares qwen3-coder:30b (baseline) vs qwen3.6:35b (no-think candidate) and
+Compares qwen3-coder:30b (baseline) vs qwen4-opencode:128k (no-think candidate) and
 asserts that real hybrid retrieval surfaces the expected evidence chunks and
 that both models extract structurally valid vertical-restraint categories.
 
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 CELEX_ID = "CELEX-31990D0645"
 FACT_NAME = "infringement_subcategory_vertical_restraints"
 MODEL_BASELINE = "qwen3-coder:30b"
-MODEL_CANDIDATE = "qwen3.6:35b"
+MODEL_CANDIDATE = "qwen4-opencode:128k"
 
 # doc_pos values hybrid retrieval is expected to surface as supporting evidence.
 EXPECTED_DOC_POSITIONS: frozenset[int] = frozenset({10, 9, 7})
@@ -128,7 +128,7 @@ class VerticalRestraintsUniversalPipelineTest(unittest.TestCase):
 
     Runs real retrieval (hybrid or the small-document full-context bypass) plus
     LLM extraction for CELEX-31990D0645 and compares qwen3-coder:30b (baseline)
-    vs qwen3.6:35b (no-think).
+    vs qwen4-opencode:128k (no-think).
     """
 
     agent: UniversalFactModule
@@ -155,7 +155,7 @@ class VerticalRestraintsUniversalPipelineTest(unittest.TestCase):
         baseline_model_name = f"openai/{MODEL_BASELINE}"
         candidate_model_name = f"openai/{MODEL_CANDIDATE}"
         cls.lm_baseline = dspy.LM(
-            baseline_model_name,
+            baseline_model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=False,
@@ -163,7 +163,7 @@ class VerticalRestraintsUniversalPipelineTest(unittest.TestCase):
             **thinking_kwargs(baseline_model_name, mode=THINKING_DISABLED),
         )
         cls.lm_candidate = dspy.LM(
-            candidate_model_name,
+            candidate_model_name, engine="litellm", model_type="chat",
             api_base=f"{settings.OLLAMA_HOST}/v1",
             api_key="ollama",
             cache=False,
@@ -230,7 +230,7 @@ class VerticalRestraintsUniversalPipelineTest(unittest.TestCase):
         tuple[FactOutput, float]
             Extracted output and wall-clock elapsed time in seconds.
         """
-        dspy.configure(lm=lm)
+        dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
         t0 = time.perf_counter()
         prediction = self.agent(params=self.params)
         elapsed = round(time.perf_counter() - t0, 2)

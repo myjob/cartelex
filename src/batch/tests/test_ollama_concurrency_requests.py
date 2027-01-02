@@ -55,13 +55,13 @@ class SimpleQA(dspy.Signature):
 
 MODEL_NAME = f"openai/{MODEL_ID}"
 lm = dspy.LM(
-    MODEL_NAME,
+    MODEL_NAME, engine="litellm", model_type="chat",
     api_base=f"{OLLAMA_HOST}/v1",
     api_key="ollama",
     cache=False,  # Disable cache to ensure real concurrent load
     **thinking_kwargs(MODEL_NAME),
 )
-dspy.configure(lm=lm)
+dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
 
 predictor = dspy.Predict(SimpleQA)
 

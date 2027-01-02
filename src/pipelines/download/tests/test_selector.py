@@ -65,6 +65,24 @@ class CandidateSelectorTest(unittest.TestCase):
         self.assertEqual([c.document_id for c in result.not_selected], ["g"])
         self.assertEqual(result.language_init, "NA")
 
+    def test_html_is_the_fallback_without_any_pdf(self) -> None:
+        """Without a PDF the EN EUR-Lex HTML is selected; a PDF always wins."""
+        html = [_cand("de", "DE", file_format="html"), _cand("en", "EN", file_format="html")]
+        result = self.selector.select(_decision(html))
+        self.assertEqual(result.status, SelectionStatus.SELECTED)
+        self.assertEqual([c.document_id for c in result.selected], ["en"])
+        self.assertEqual([c.document_id for c in result.not_selected], ["de"])
+        self.assertEqual(result.language_init, "en")
+        result = self.selector.select(_decision([*html, _cand("pdf", "FR")]))
+        self.assertEqual([c.document_id for c in result.selected], ["pdf"])
+
+    def test_html_of_other_sites_or_unknown_language_is_not_selected(self) -> None:
+        """Index pages and unmarked HTML keep the decision without a source."""
+        cands = [_cand("a", "EN", "ec.europa.eu", "html"), _cand("b", None, file_format="html")]
+        result = self.selector.select(_decision(cands))
+        self.assertEqual(result.status, SelectionStatus.NO_PDF_SOURCE)
+        self.assertEqual(len(result.not_selected), 2)
+
     def test_only_non_en_marked_selects_original_and_sets_language_init(self) -> None:
         """Only marked non-EN: one original, DE only as tie-breaker."""
         cands = [_cand("fr", "FR"), _cand("de", "DE"), _cand("nl", "NL")]
@@ -80,9 +98,9 @@ class CandidateSelectorTest(unittest.TestCase):
         self.assertEqual([c.document_id for c in result.selected], ["fr"])
         self.assertEqual(result.language_init, "fr")
 
-    def test_html_only_is_no_pdf_source(self) -> None:
-        """No PDF candidate means no_pdf_source."""
-        cands = [_cand("h", "EN", file_format="html")]
+    def test_other_format_only_is_no_pdf_source(self) -> None:
+        """Neither PDF nor HTML means no_pdf_source."""
+        cands = [_cand("h", "EN", file_format="other")]
         result = self.selector.select(_decision(cands))
         self.assertEqual(result.status, SelectionStatus.NO_PDF_SOURCE)
         self.assertEqual(result.selected, [])

@@ -1,5 +1,8 @@
 """Convert registry PDFs to Markdown through a MinerU server.
 
+HTML files (the source of a decision without any PDF) are converted in-process
+by ``pipelines.convert.html_markdown``.
+
 Reads the conversion queue (source and selected registry rows that have a PDF)
 and sends the PDFs to the MinerU Tasks API. Target paths are read from
 ``document_registry.local_file_md``, never built here. Each converted file is
@@ -16,8 +19,8 @@ Modes:
 Options: ``--ids ID`` (repeatable) restricts to decisions, ``--limit N`` caps
 the number of files submitted (skips and rows decided before submit do not
 count), ``--dry-run`` classifies and logs without submitting or writing.
-The server and tier are verified (preflight) before the queue is read, also
-for ``--dry-run``.
+The server and tier are verified (preflight) before anything is converted, also
+for ``--dry-run``, unless the queue holds only HTML files.
 
 Exit codes: 0 all ok or nothing to do, 1 any file failed or timed out or the
 run aborted, 2 usage, preflight (server unreachable, tier not offered) or
@@ -137,16 +140,17 @@ def _run(args: argparse.Namespace) -> int:
     engine = make_engine()
     try:
         try:
-            client.preflight(settings.MINERU_TIER)
             repository = ConversionRepository(engine)
             repository.probe()
+            items = repository.queue(args.ids, None)
+            if not items or any(not item.is_html for item in items):
+                client.preflight(settings.MINERU_TIER)
         except MineruUnavailable as exc:
             logger.error("MinerU preflight failed: %s", exc)
             return EXIT_USAGE
         except ConversionNotReady as exc:
             logger.error("Conversion schema not ready: %s", exc)
             return EXIT_USAGE
-        items = repository.queue(args.ids, None)
         logger.info(
             "Run %s: server %s, tier %s, mode %s, %d queue rows%s",
             run_id, settings.MINERU_API_URL, settings.MINERU_TIER, mode.value,

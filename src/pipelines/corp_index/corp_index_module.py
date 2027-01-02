@@ -87,7 +87,7 @@ class CorpIndexModule(dspy.Module):
             lookup_input.corp_canoncical,
         )
 
-        with dspy.context(lm=self.lm):
+        with dspy.context(lm=self.lm, adapter=dspy.ChatAdapter()):
             prediction = self.lookup(
                 corp_canoncical=lookup_input.corp_canoncical,
             )
@@ -195,7 +195,7 @@ class LlmCompanyIndexModule(dspy.Module):
             target.iso_country_code,
         )
 
-        with dspy.context(lm=self.lm):
+        with dspy.context(lm=self.lm, adapter=dspy.ChatAdapter()):
             prediction = self.lookup(
                 # With use_address the question carries the postal address and
                 # the hint carries its completed form; without it, both are

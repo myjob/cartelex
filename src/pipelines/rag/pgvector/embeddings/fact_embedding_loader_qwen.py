@@ -17,7 +17,7 @@ import math
 import re
 from typing import Callable
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+import tiktoken
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session as SessionType
@@ -29,6 +29,7 @@ from pipelines.rag.pgvector.embeddings.qwen3_embedding import (
     truncate_to_tokens,
 )
 from pipelines.rag.pgvector.session import Session
+from pipelines.utils.text_splitters import RecursiveSplitter
 
 logger = logging.getLogger(__name__)
 
@@ -183,10 +184,9 @@ class FactEmbeddingLoaderQwen:
             return retrieve_qwen3_embedding(passage_text)
 
         window_size = token_limit - count_tokens(prefix) - _TOKEN_WINDOW_MARGIN
-        splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
-            model_name=_SPLITTER_MODEL_NAME,
-            chunk_size=window_size,
-            chunk_overlap=0,
+        encoding = tiktoken.encoding_for_model(_SPLITTER_MODEL_NAME)
+        splitter = RecursiveSplitter(
+            chunk_size=window_size, length=lambda passage: len(encoding.encode(passage)),
         )
         windows = splitter.split_text(value_txt)
         logger.info(

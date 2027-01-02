@@ -179,7 +179,7 @@ class UniversalFactModule(dspy.Module):
         self.sql_store = sql_store
         self.vector_store = vector_store
         self.verify_fact_name = verify_fact_name
-        self.extract = dspy.ChainOfThought(GenericExtractionSignature)
+        self.extract = dspy.ChainOfThought(GenericExtractionSignature, rationale_field_type=str)
 
     def forward(self, celex_id: str, question: str, target_fact_name: str, schema: str):
         # 1. Provision Context (Logic stays same)
@@ -212,7 +212,7 @@ class FactRagModule(dspy.Module):
         self.vector_store = vector_store
         # self.target_fact_name = target_fact_name
         
-        self.extract = dspy.ChainOfThought(FactExtractionSignature)
+        self.extract = dspy.ChainOfThought(FactExtractionSignature, rationale_field_type=str)
         
 
     def forward(self, celex_id: str, question: str):
@@ -256,8 +256,8 @@ class FactRagVerifyModule(dspy.Module):
         # self.target_fact_name = target_fact_name
         self.verify_fact_name = verify_fact_name # The Golden List (e.g., "CompanyNames")
         
-        self.extract = dspy.ChainOfThought(FactExtractionSignature)
-        self.verify = dspy.ChainOfThought(FactVerificationSignature)
+        self.extract = dspy.ChainOfThought(FactExtractionSignature, rationale_field_type=str)
+        self.verify = dspy.ChainOfThought(FactVerificationSignature, rationale_field_type=str)
 
     def forward(self, celex_id: str, question: str, target_context_name: str):
         """
@@ -371,13 +371,13 @@ async def main():
     logger.debug("Initializing LM")
     model_name = f"openai/{settings.LLM_MODEL_ID}"  # or "ollama/..." if using local
     lm = dspy.LM(
-        model_name,
+        model_name, engine="litellm", model_type="chat",
         api_base=f"{settings.OLLAMA_HOST}/v1",
         api_key="ollama",
         cache=True,  # Enable caching to save costs/time on repeated runs
         **thinking_kwargs(model_name),
     )
-    dspy.configure(lm=lm)
+    dspy.configure(lm=lm, adapter=dspy.ChatAdapter())
 
     # 3. Setup the Pipeline and Module
     # We use the refactored 'FactRagModule' we discussed earlier

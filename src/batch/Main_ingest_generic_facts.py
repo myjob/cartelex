@@ -590,7 +590,7 @@ class FactIngestionOrchestrator:
         be set here).
         """
         dspy.configure(
-            lm=create_lm(batch_profile(temperature=settings.LLM_TEMPERATURE))
+            lm=create_lm(batch_profile(temperature=settings.LLM_TEMPERATURE)), adapter=dspy.ChatAdapter()
         )
 
     def _build_agents(self, shared_repo: FactRepository) -> dict:

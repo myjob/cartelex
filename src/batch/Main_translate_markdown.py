@@ -147,6 +147,7 @@ def _run(args: argparse.Namespace) -> int:
             headers_to_split_on=_SPLIT_HEADERS,
             chunk_size=settings.TRANSLATE_CHUNK_TOKENS,
             separators=settings.TRANSLATE_SPLIT_SEPARATORS,
+            repeat_table_header=False,
         )
         orchestrator = TranslationOrchestrator(
             translator, splitter, repository,

@@ -62,14 +62,14 @@ print(f"Retrieved {len(chapter)} chapter rows.")
 
 MODEL_NAME = f"ollama/{settings.LLM_MODEL_ID}"
 lm = dspy.LM(
-    MODEL_NAME,
+    MODEL_NAME, engine="litellm",
     api_base=settings.OLLAMA_HOST,
     model_type="chat",
     **thinking_kwargs(MODEL_NAME),
 )
 dspy.configure(lm=lm, adapter=dspy.JSONAdapter())
 
-predictor = dspy.ChainOfThought(InfringementQuestion)
+predictor = dspy.ChainOfThought(InfringementQuestion, rationale_field_type=str)
 
 context_text = "\n\n".join(row.document for row in chapter)
 prediction = predictor(context=context_text, question=QUESTION)

@@ -13,7 +13,7 @@ import unittest
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-from langchain_core.documents import Document
+from pipelines.utils.rag_types import Document
 
 from config.settings import settings
 from pipelines.rag.pgvector.embeddings.book_tree import BookNode

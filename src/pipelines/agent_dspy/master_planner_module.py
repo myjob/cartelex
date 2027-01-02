@@ -183,12 +183,12 @@ class MasterPlannerModule(dspy.Module):
             knowledge_searcher=knowledge_searcher,
             graph_searcher=graph_searcher,
         )
-        self.analyze = analyze_predictor or dspy.ChainOfThought(AnalyzeSignature)
+        self.analyze = analyze_predictor or dspy.ChainOfThought(AnalyzeSignature, rationale_field_type=str)
         self.decompose = decompose_predictor or dspy.ChainOfThought(
-            DecomposeSignature
+            DecomposeSignature, rationale_field_type=str
         )
         self.synthesize = synthesize_predictor or dspy.ChainOfThought(
-            MasterSynthesizerSignature
+            MasterSynthesizerSignature, rationale_field_type=str
         )
         self._catalog: frozenset[str] | None = None
 

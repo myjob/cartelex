@@ -47,6 +47,10 @@ from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# DSPy request path: LiteLLM, Chat Completions (see lm_runtime_kwargs).
+_LM_ENGINE = "litellm"
+_LM_MODEL_TYPE = "chat"
+
 PROVIDER_OLLAMA = "ollama"
 PROVIDER_DEEPSEEK = "deepseek"
 
@@ -348,18 +352,18 @@ def lm_runtime_kwargs(
     drifted into four different spellings, and four call sites carried none at
     all.
 
-    Two of them are not obvious and must not be "simplified":
+    Some of them are not obvious and must not be "simplified":
 
     * ``max_tokens`` is mandatory. DSPy declares ``max_tokens: int | None = None``
       and LiteLLM drops ``None`` parameters, so omitting it makes Ollama decode
       at ``num_predict=-1`` until it fills the slot. A greedy model in a
       repetition loop then never returns and the client times out instead.
-    * ``num_retries`` and ``max_retries`` are deliberately the same value.
-      LiteLLM aliases one onto the other -- ``litellm/main.py:5117`` runs
-      ``elif num_retries is not None: max_retries = num_retries`` -- so a call
-      site that sets ``max_retries=0`` alongside a non-zero ``num_retries`` has
-      its zero silently discarded and gets a retry it asked not to have, at the
-      cost of another full ``timeout``. Passing both keeps the aliasing a no-op.
+    * ``engine`` and ``model_type`` keep requests on LiteLLM's Chat Completions.
+      DSPy would otherwise pick its own engine, which never reaches the LiteLLM
+      callback that counts tokens, and the Responses API for ``openai/`` models.
+
+    ``num_retries`` is the only retry knob: DSPy retries, and its LiteLLM engine
+    switches the retries below it off. DSPy rejects ``max_retries``.
 
     Truncation caused by ``max_tokens`` needs no handling here: DSPy warns on it
     natively in ``LM._check_truncation``, which reaches ``logs/application.log``
@@ -385,7 +389,7 @@ def lm_runtime_kwargs(
 
     Args:
         model_name: The ``dspy.LM`` model name the kwargs will be passed with,
-            including its provider prefix (for example ``"openai/qwen3:32b"``).
+            including its provider prefix (for example ``"openai/qwen4-opencode:128k"``).
         thinking_mode: Explicit thinking mode, or None to follow
             ``settings.LLM_THINKING_MODE``.
 
@@ -404,13 +408,18 @@ def lm_runtime_kwargs(
         "max_tokens": settings.LLM_MAX_TOKENS,
         "timeout": settings.OLLAMA_TIMEOUT,
         "num_retries": settings.LLM_NUM_RETRIES,
-        "max_retries": settings.LLM_NUM_RETRIES,
+        "engine": _LM_ENGINE,
+        "model_type": _LM_MODEL_TYPE,
     }
     if settings.LLM_FREQUENCY_PENALTY:
         # Omitted at the default 0.0 so the request stays byte-identical to the
         # greedy baseline unless a run is confirmed to loop.
         runtime_kwargs["frequency_penalty"] = settings.LLM_FREQUENCY_PENALTY
     runtime_kwargs.update(thinking_kwargs(model_name, thinking_mode))
+    if model_name.startswith(f"{PROVIDER_DEEPSEEK}/"):
+        # DSPy sends the cap as max_completion_tokens. Ollama honours that name,
+        # DeepSeek ignores it (measured 20270101: 179 tokens at a cap of 12).
+        runtime_kwargs["extra_body"] = {"max_tokens": settings.LLM_MAX_TOKENS}
     return runtime_kwargs
 
 

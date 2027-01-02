@@ -49,7 +49,7 @@ class KnowledgeIngestionRunner:
 
     def _configure_llm(self) -> None:
         """Configure the global DSPy LM from the shared batch profile."""
-        dspy.configure(lm=create_lm(batch_profile()))
+        dspy.configure(lm=create_lm(batch_profile()), adapter=dspy.ChatAdapter())
 
     # ------------------------------------------------------------------
     # Queue operations
